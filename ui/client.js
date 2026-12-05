@@ -55,7 +55,9 @@ const MKEYS = () => { const ks = (S.months || []).map(m => m.month); return [...
 const isPub = m => !!(S.months || []).find(x => x.month === m && x.published);
 const pubMonths = () => MKEYS().filter(isPub);
 const grpAvg = (g, m) => { const xs = (S.students || []).filter(s => s.group === g && total(s.months[m]) != null).map(s => total(s.months[m])); return xs.length ? Math.round(xs.reduce((a,b)=>a+b,0)/xs.length) : null; };
-const mySubj = () => ['admin','curator'].includes(S.me.role) ? SUBJ.map(x => x[0]) : S.me.subj;
+const can = p => !!(S.me && (S.me.owner || (S.me.perms || []).includes(p)));
+const mySubj = () => can('all_subjects') ? SUBJ.map(x => x[0]) : S.me.subj;
+const ADMIN_PERMS = ['reports_view','month_publish','parents_manage','students_manage','staff_manage','settings_manage'];
 const topicsFor = k => [...new Set([...(S.qtests || []).filter(q => q.subj === k).flatMap(q => q.topics), ...(S.lessons || []).filter(l => l.subj === k).map(l => l.topic), ...(S.students || []).flatMap(s => s.weak.filter(w => SNAME[k] === w.subj || (k === 'eng' && w.subj === 'Английский')).map(w => w.topic))])].sort();
 function qtStats(q, sids) {
   const top = [...new Set(q.topics)];
@@ -71,10 +73,10 @@ function render() {
   if (!S) return;
   if (S.offline) { A.append(el('div',{class:'wrap narrow'}, el('div',{class:'card'}, el('h2',null,'Нет связи'), el('p',{class:'muted'},'Проверьте интернет и обновите страницу.')))); return; }
   if (!S.me) { A.append(S.needSetup ? setupView() : loginView()); return; }
-  who.append(el('span',{class:'nm'}, `${S.me.name} · ${ROLE[S.me.role]}  `), el('button',{onclick: () => { showPass = true; render(); }}, '🔑 Пароль'), ' ', el('button',{onclick: async () => { await api('logout',{}); showPass = false; await load(); }}, 'Выйти'));
+  who.append(el('span',{class:'nm'}, `${S.me.name} · ${S.me.roleName}  `), el('button',{onclick: () => { showPass = true; render(); }}, '🔑 Пароль'), ' ', el('button',{onclick: async () => { await api('logout',{}); showPass = false; await load(); }}, 'Выйти'));
   if (S.me.temp || showPass) { A.append(passView(S.me.temp)); return; }
   if (S.me.role === 'parent') A.append(parentHome());
-  else if (S.me.role === 'admin') A.append(adminView());
+  else if (S.me.owner || ADMIN_PERMS.some(can)) A.append(adminView());
   else A.append(teacherView());
 }
 
@@ -200,10 +202,12 @@ let tState = {tab:'test', group:null, month:null, sid:null};
 function teacherView(embedded) {
   const w = el('div',{class: embedded ? '' : 'wrap'});
   const gs = groups(); if (!tState.group || !gs.includes(tState.group)) tState.group = gs[0];
-  if (!embedded) w.append(el('h1',null, S.me.name), el('p',{class:'muted'}, ['admin','curator'].includes(S.me.role) ? 'Все предметы' : 'Ваши предметы: ' + (S.me.subj.map(k => SNAME[k]).join(', ') || 'не назначены — обратитесь к администратору')));
+  if (!embedded) w.append(el('h1',null, S.me.name), el('p',{class:'muted'}, can('all_subjects') ? 'Все предметы' : 'Ваши предметы: ' + (S.me.subj.map(k => SNAME[k]).join(', ') || 'не назначены — обратитесь к администратору')));
   if (!gs.length) { w.append(el('div',{class:'card muted'},'Учеников пока нет. Администратор добавляет их во вкладке «Ученики».')); return w; }
   const tabs = el('div',{class:'tabs'});
-  [['test','📝 Месячный тест'],['qtest','📷 Тест по вопросам'],['lessons','📚 Пройденные темы'],['comments','💬 Комментарии'],['group','📊 Моя группа']].forEach(([k, l]) => tabs.append(el('button',{class: tState.tab === k ? 'on' : '', onclick: () => { tState.tab = k; render(); }}, l)));
+  const TT = [['test','📝 Месячный тест','scores_edit'],['qtest','📷 Тест по вопросам','qtests_write'],['lessons','📚 Пройденные темы','lessons_write'],['comments','💬 Комментарии','comments_write'],['group','📊 Моя группа',null]].filter(x => !x[2] || can(x[2]));
+  if (!TT.some(x => x[0] === tState.tab)) tState.tab = TT[0][0];
+  TT.forEach(([k, l]) => tabs.append(el('button',{class: tState.tab === k ? 'on' : '', onclick: () => { tState.tab = k; render(); }}, l)));
   const gsel = el('select',{class:'in', style:'width:auto', onchange: e => { tState.group = e.target.value; tState.sid = null; render(); }}); gs.forEach(g => gsel.append(el('option',{value:g, selected: g === tState.group ? '' : null}, g)));
   w.append(tabs, el('div',{style:'margin-bottom:12px'}, el('span',{class:'muted'},'Группа: '), gsel));
   const kids = (S.students || []).filter(s => s.group === tState.group);
@@ -217,7 +221,7 @@ function testEntry(kids) {
   const ms = MKEYS(); if (!ms.includes(curMonth)) ms.push(curMonth);
   if (!tState.month || !ms.includes(tState.month)) tState.month = ms.includes(curMonth) ? curMonth : ms[ms.length-1];
   const mseg = el('div',{class:'seg'}); ms.slice(-4).forEach(m => mseg.append(el('button',{class: m === tState.month ? 'on' : '', onclick: () => { tState.month = m; render(); }}, MON(m))));
-  const m = tState.month, locked = isPub(m) && S.me.role !== 'admin';
+  const m = tState.month, locked = isPub(m) && !can('scores_edit_published');
   c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Месячный тест'), mseg, isPub(m) ? el('span',{class:'pill p-ok'}, locked ? 'опубликован — изменения через администратора' : 'опубликован') : el('span',{class:'pill p-warn'},'черновик — родители пока не видят')));
   const idx = mySubj().map(k => SUBJ.findIndex(x => x[0] === k));
   const tb = el('table'); tb.append(el('tr',null, el('th',null,'Ученик'), ...idx.map(i => el('th',{class:'n'}, `${SUBJ[i][1]} (${SUBJ[i][2]})`))));
@@ -313,7 +317,7 @@ function lessonsTab(kids) {
   if (!ls.length) j.append(el('p',{class:'muted'},'Пока ни одной темы.'));
   else { const tb = el('table'); tb.append(el('tr',null, el('th',null,'Дата'), el('th',null,'Предмет'), el('th',null,'Тема'), el('th',{class:'n'},'Были'), el('th',null,'Пропустили'), el('th',null,'ДЗ'), el('th',null,'')));
     ls.forEach(l => { const miss = kids.filter(s => !l.sids.includes(s.id)); tb.append(el('tr',null, el('td',null,fmtD(l.date)), el('td',null,SNAME[l.subj]), el('td',null, el('b',null,l.topic), l.vis ? null : el('span',{class:'pill p-g', style:'margin-left:6px'},'скрыто')), el('td',{class:'n'}, `${kids.length - miss.length}/${kids.length}`), el('td',null, miss.length ? miss.map(s => s.name.split(' ')[0]).join(', ') : '—'), el('td',{class:'small'}, l.hw || '—'),
-      el('td',null, (l.author_id === S.me.id || S.me.role === 'admin') ? el('button',{class:'btn sec sm', onclick: async () => { if (confirm('Удалить запись о теме?') && await api('lesson_del', {id: l.id})) await reload('Удалено'); }}, '×') : null))); });
+      el('td',null, (l.author_id === S.me.id || S.me.owner || can('staff_manage')) ? el('button',{class:'btn sec sm', onclick: async () => { if (confirm('Удалить запись о теме?') && await api('lesson_del', {id: l.id})) await reload('Удалено'); }}, '×') : null))); });
     j.append(el('div',{class:'tw'}, tb)); }
   W.append(j);
   const gap = kids.map(s => ({s, miss: ls.filter(l => !l.sids.includes(s.id))})).filter(x => x.miss.length);
@@ -403,7 +407,7 @@ function uploadFlow(subs) {
 // ================= АДМИН =================
 let aState = {tab:'control'};
 function adminView() {
-  const w = el('div',{class:'wrap'}); w.append(el('h1',null,'Администратор · Гагарина 93'));
+  const w = el('div',{class:'wrap'}); w.append(el('h1',null, `${S.me.roleName} · Гагарина 93`));
   const St = S.students || [];
   const ms = MKEYS(); const m = ms.includes(curMonth) ? curMonth : ms[ms.length-1];
   const fillN = m ? St.reduce((a,s) => a + (s.months[m] || []).filter(v => v != null).length, 0) : 0;
@@ -412,12 +416,13 @@ function adminView() {
   const noParent = St.filter(s => !(S.parents || []).some(p => p.sids.includes(s.id)));
   const k = el('div',{class:'grid g4'});
   [['Учеников', St.length, `${groups().length} групп`], [`Тест ${m ? MON(m).toLowerCase() : ''}`, St.length && m ? Math.round(fillN/(St.length*6)*100) + '%' : '—', `${fillN} из ${St.length*6} оценок`], ['Родители в системе', (S.parents||[]).length, `заходили: ${(S.parents||[]).filter(p=>p.last_login).length} · детей без родителя: ${noParent.length}`], ['Комментарии за месяц', S.comments.filter(c => c.date >= mStart).length, `без комментария: ${St.filter(s => !S.comments.some(c => c.student_id === s.id && c.date >= mStart)).length} детей`], ['В зоне риска', risk.length, 'упали на 100+ или ниже 600']].forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
-  w.append(k);
+  if (can('reports_view')) w.append(k);
   const tabs = el('div',{class:'tabs'});
-  const T = [['control','✅ Контроль тестов'],['work','📝 Журнал и тесты'],['topics','📉 Где отстаём'],['risk','🚨 Зона риска'],['parents','👨‍👩‍👧 Родители'],['staff','👩‍🏫 Сотрудники'],['students','👧 Ученики'],['settings','⚙️ Настройки']];
+  const T = [['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','👧 Ученики', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
+  if (!T.some(x => x[0] === aState.tab)) aState.tab = T[0][0];
   T.forEach(([kk,l]) => tabs.append(el('button',{class: aState.tab === kk ? 'on' : '', onclick: () => { aState.tab = kk; render(); }}, l)));
   w.append(tabs);
-  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab}[aState.tab]();
+  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab, roles: rolesTab}[aState.tab]();
   w.append(V); return w;
 }
 function riskList() {
@@ -433,7 +438,7 @@ function controlTab() {
       t.append(el('tr',null, el('td',null,`${g} (${kids.length})`), ...SUBJ.map((x,i) => { const n = kids.filter(s => s.months[m] && s.months[m][i] != null).length; if (n < kids.length) full = false; return el('td',{class:'n'}, el('span',{class:'pill ' + (n === kids.length ? 'p-ok' : n === 0 ? 'p-bad' : 'p-warn')}, `${n}/${kids.length}`)); }))); }
     const pub = isPub(m);
     c.append(el('div',{class:'hdr', style:'margin:14px 0 6px'}, el('h2',{style:'margin:0'}, MON(m)), pub ? el('span',{class:'pill p-ok'},'опубликован родителям') : el('span',{class:'pill p-warn'},'черновик'),
-      el('button',{class:'btn ' + (pub ? 'sec' : ''), style:'margin-left:auto', onclick: async () => { if (!pub && !full && !confirm('Заполнено не всё. Детей с пустыми предметами родители увидят без итога. Всё равно опубликовать?')) return; if (await api('month_pub', {month: m, pub: !pub})) await reload(pub ? 'Снято с публикации' : 'Опубликовано — родители увидят результаты'); }}, pub ? 'Снять с публикации' : 'Опубликовать родителям')));
+      !can('month_publish') ? null : el('button',{class:'btn ' + (pub ? 'sec' : ''), style:'margin-left:auto', onclick: async () => { if (!pub && !full && !confirm('Заполнено не всё. Детей с пустыми предметами родители увидят без итога. Всё равно опубликовать?')) return; if (await api('month_pub', {month: m, pub: !pub})) await reload(pub ? 'Снято с публикации' : 'Опубликовано — родители увидят результаты'); }}, pub ? 'Снять с публикации' : 'Опубликовать родителям')));
     c.append(el('div',{class:'tw'}, t));
   }
   c.append(el('p',{class:'muted small'},'Красное — учитель ещё не вносил. Опубликованный месяц учителя изменить не могут — только администратор (каждое изменение сохраняется в истории).'));
@@ -509,27 +514,54 @@ function parentForm() {
 }
 let sf = null;
 function staffTab() {
-  const W = el('div');
-  W.append(el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Сотрудники'), el('button',{class:'btn', style:'margin-left:auto', onclick: () => { sf = {role:'teacher', name:'', phone:'', subj:[]}; render(); }}, '＋ Добавить сотрудника')),
-    el('p',{class:'muted small', style:'margin:8px 0 0'},'Учитель вносит баллы и темы только по своим предметам. Куратор видит все предметы. Администратор — всё, включая родителей и публикацию.')));
+  const W = el('div'); const roles = S.roles || [];
+  const mine = S.me.perms || [];
+  const assignable = roles.filter(r => S.me.owner || r.perms.every(p => mine.includes(p)));
+  W.append(el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Сотрудники'), el('button',{class:'btn', style:'margin-left:auto', onclick: () => { sf = {role_id: (assignable.find(r => r.id === 'r_teacher') || assignable[0] || {}).id, name:'', phone:'', subj:[]}; render(); }}, '＋ Добавить сотрудника')),
+    el('p',{class:'muted small', style:'margin:8px 0 0'}, 'Что может сотрудник, решает его роль. Роли и права настраивает главный администратор во вкладке «Роли и права».' + (S.me.owner ? '' : ' Вы можете выдавать только роли, права которых не больше ваших.'))));
   if (sf) {
     const c = el('div',{class:'card', style:'border-color:var(--lime)'}); c.append(el('h3',null, sf.id ? 'Изменить сотрудника' : 'Новый сотрудник'));
     const nm = inp({type:'text', placeholder:'Имя и фамилия', value: sf.name, style:'flex:1;min-width:200px;margin:0'}); nm.addEventListener('input', () => sf.name = nm.value);
     const ph = inp({type:'tel', placeholder:'+7 7__ ___ __ __', value: sf.phone, style:'width:190px;margin:0'}); ph.addEventListener('input', () => sf.phone = ph.value);
-    const rl = el('select',{class:'in', style:'width:auto;margin:0', disabled: sf.id ? '' : null, onchange: e => { sf.role = e.target.value; render(); }}); [['teacher','Учитель'],['curator','Куратор'],['admin','Администратор']].forEach(([v,l]) => rl.append(el('option',{value:v, selected: v === sf.role ? '' : null}, l)));
-    c.append(el('div',{class:'hdr'}, nm, ph, rl));
-    if (sf.role === 'teacher') { const sb = el('div',{class:'cbgrid'}); SUBJ.forEach(([k,n]) => { const cb = el('input',{type:'checkbox', checked: sf.subj.includes(k) ? '' : null}); cb.addEventListener('change', () => sf.subj = cb.checked ? [...sf.subj, k] : sf.subj.filter(x => x !== k)); sb.append(el('label',null, cb, n)); }); c.append(el('div',{class:'small', style:'font-weight:600;margin-top:8px'},'Предметы:'), sb); }
+    const parts = [nm, ph];
+    if (!sf.owner) { const rl = el('select',{class:'in', onchange: e => { sf.role_id = e.target.value; render(); }}); assignable.forEach(r => rl.append(el('option',{value:r.id, selected: r.id === sf.role_id ? '' : null}, r.name))); parts.push(rl); }
+    c.append(el('div',{class:'hdr'}, ...parts));
+    const role = roles.find(r => r.id === sf.role_id);
+    if (role) c.append(el('p',{class:'muted small', style:'margin:8px 0 0'}, 'Права роли: ' + (role.perms.map(p => ((S.permList || []).find(x => x[0] === p) || [p,p])[1].split(':')[0]).join(' · ') || 'нет')));
+    if (role && !role.perms.includes('all_subjects')) { const sb = el('div',{class:'cbgrid'}); SUBJ.forEach(([k,n]) => { const cb = el('input',{type:'checkbox', checked: sf.subj.includes(k) ? '' : null}); cb.addEventListener('change', () => sf.subj = cb.checked ? [...sf.subj, k] : sf.subj.filter(x => x !== k)); sb.append(el('label',null, cb, n)); }); c.append(el('div',{class:'small', style:'font-weight:600;margin-top:8px'},'Его предметы:'), sb); }
     c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn sec', onclick: () => { sf = null; render(); }}, 'Отмена'), el('button',{class:'btn', style:'margin-left:auto', onclick: async () => {
-      const r = await api('account_save', {id: sf.id, role: sf.role, name: sf.name, phone: sf.phone, subj: sf.subj}); if (!r) return; const sv = sf; sf = null; await load(); if (r.pass) showCreds(sv.name, r.phone, r.pass, null); else toast('Сохранено');
+      const r = await api('account_save', {id: sf.id, role:'staff', role_id: sf.role_id, name: sf.name, phone: sf.phone, subj: sf.subj}); if (!r) return; const sv = sf; sf = null; await load(); if (r.pass) showCreds(sv.name, r.phone, r.pass, null); else toast('Сохранено');
     }}, sf.id ? 'Сохранить' : 'Создать и выдать пароль')));
     W.append(c);
   }
   const t = el('table'); t.append(el('tr',null, el('th',null,'Имя'), el('th',null,'Роль'), el('th',null,'Предметы'), el('th',null,'Номер'), el('th',null,'Последний вход'), el('th',null,'')));
-  (S.staff || []).forEach(p => t.append(el('tr',null, el('td',null,p.name), el('td',null, ROLE[p.role]), el('td',{class:'small'}, p.role === 'teacher' ? (p.subj.map(k => SNAME[k]).join(', ') || el('span',{class:'pill p-bad'},'не назначены')) : 'все'), el('td',{style:'white-space:nowrap'}, p.phone), el('td',{class:'small'}, p.last_login ? fmtD(p.last_login) : '—'),
-    el('td',{style:'white-space:nowrap'}, p.id === S.me.id ? el('span',{class:'muted small'},'это вы') : [el('button',{class:'btn sec sm', onclick: () => { sf = {id:p.id, role:p.role, name:p.name, phone:p.phone, subj:[...p.subj]}; render(); scrollTo({top:0}); }}, 'Изменить'), ' ',
+  (S.staff || []).forEach(p => { const role = roles.find(r => r.id === p.role_id); const allS = p.owner || (role && role.perms.includes('all_subjects'));
+    t.append(el('tr',null, el('td',null,p.name), el('td',null, p.owner ? el('span',{class:'pill p-lime'},'Главный администратор') : (p.role_name || el('span',{class:'pill p-bad'},'без роли'))), el('td',{class:'small'}, allS ? 'все' : (p.subj.map(k => SNAME[k]).join(', ') || el('span',{class:'pill p-bad'},'не назначены'))), el('td',{style:'white-space:nowrap'}, p.phone || '—'), el('td',{class:'small'}, p.last_login ? fmtD(p.last_login) : '—'),
+    el('td',{style:'white-space:nowrap'}, p.id === S.me.id ? el('button',{class:'btn sec sm', onclick: () => { sf = {id:p.id, owner:p.owner, role_id:p.role_id, name:p.name, phone:p.phone, subj:[...p.subj]}; render(); scrollTo({top:0}); }}, 'Изменить') : p.owner ? null : [el('button',{class:'btn sec sm', onclick: () => { sf = {id:p.id, role_id:p.role_id, name:p.name, phone:p.phone, subj:[...p.subj]}; render(); scrollTo({top:0}); }}, 'Изменить'), ' ',
       el('button',{class:'btn sec sm', onclick: async () => { if (!confirm(`Выдать ${p.name} новый временный пароль?`)) return; const r = await api('account_reset', {id: p.id}); if (r) { await load(); showCreds(p.name, r.phone, r.pass, null); } }}, 'Сбросить пароль'), ' ',
-      el('button',{class:'btn sec sm', onclick: async () => { if (confirm(`Удалить сотрудника ${p.name}?`) && await api('account_del', {id: p.id})) await reload('Удалено'); }}, '×')]))));
+      el('button',{class:'btn sec sm', onclick: async () => { if (confirm(`Удалить сотрудника ${p.name}?`) && await api('account_del', {id: p.id})) await reload('Удалено'); }}, '×')]))); });
   W.append(el('div',{class:'card'}, el('div',{class:'tw'}, t))); return W;
+}
+let rf = null;
+function rolesTab() {
+  const W = el('div'); const roles = S.roles || [], PL = S.permList || [];
+  W.append(el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Роли и права'), el('button',{class:'btn', style:'margin-left:auto', onclick: () => { rf = {name:'', perms:[]}; render(); }}, '＋ Новая роль')),
+    el('p',{class:'muted small', style:'margin:8px 0 0'},'Отметьте галочками, что может каждая роль, и нажмите «Сохранить». Изменения сразу действуют для всех сотрудников с этой ролью. Создавать роли может только главный администратор — у вас все права всегда.')));
+  const editor = (r) => {
+    const c = el('div',{class:'card', style: rf && rf === r ? 'border-color:var(--lime)' : ''});
+    const nm = inp({type:'text', value: r.name, placeholder:'Название роли (напр. Методист)', style:'max-width:360px'}); nm.addEventListener('input', () => r.name = nm.value);
+    c.append(el('div',{class:'hdr'}, nm, r.used != null ? el('span',{class:'muted small'}, `сотрудников с этой ролью: ${r.used}`) : null));
+    const g = el('div',{class:'permgrid'});
+    PL.forEach(([id, label]) => { const cb = el('input',{type:'checkbox', checked: r.perms.includes(id) ? '' : null}); cb.addEventListener('change', () => { r.perms = cb.checked ? [...r.perms, id] : r.perms.filter(x => x !== id); }); g.append(el('label',null, cb, label)); });
+    c.append(g, el('div',{class:'hdr', style:'margin-top:10px'},
+      r.id && !r.used ? el('button',{class:'btn sec', onclick: async () => { if (confirm(`Удалить роль «${r.name}»?`) && await api('role_del', {id: r.id})) await reload('Роль удалена'); }}, 'Удалить роль') : null,
+      !r.id ? el('button',{class:'btn sec', onclick: () => { rf = null; render(); }}, 'Отмена') : null,
+      el('button',{class:'btn', style:'margin-left:auto', onclick: async () => { if (await api('role_save', {id: r.id, name: r.name, perms: r.perms})) { rf = null; await reload('Роль сохранена'); } }}, r.id ? 'Сохранить' : 'Создать роль')));
+    return c;
+  };
+  if (rf) W.append(editor(rf));
+  roles.forEach(r => W.append(editor({...r, perms:[...r.perms]})));
+  return W;
 }
 function studentsTab() {
   const W = el('div'); const c = el('div',{class:'card'}); c.append(el('h2',null,'Ученики'));
