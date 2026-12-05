@@ -707,7 +707,22 @@ function settingsTab() {
     let data; try { data = JSON.parse(await f.text()); } catch(e) { return toast('Файл не читается'); }
     const r = await api('import', {data}); if (r) await reload(`Импортировано: учеников ${r.report.students}, оценок ${r.report.scores}, тестов ${r.report.qtests}`);
   }}, 'Импортировать'));
-  W.append(c2); return W;
+  W.append(c2);
+  const bl = S.settings && S.settings.backupLast;
+  const c3 = el('div',{class:'card'}); c3.append(el('h2',null,'Резервная копия'),
+    el('p',{class:'muted small'},'Раз в неделю Google сам забирает копию всех учебных данных (ученики, баллы, темы, комментарии) в Google Диск zerdeli.ala@gmail.com → «Zerdeli Gagarina» → «01 Резервные копии кабинета». Пароли и ключи в копию не попадают.'),
+    el('p',null, 'Последняя автоматическая копия: ', bl ? el('b',null, fmtD(bl.slice(0,10))) : el('span',{class:'pill p-bad'},'ещё не было')),
+    el('div',{class:'hdr'}, el('button',{class:'btn sec', onclick: async () => {
+      const r = await api('backup_now', {}); if (!r) return;
+      const a = el('a',{href: URL.createObjectURL(new Blob([JSON.stringify(r)], {type:'application/json'})), download: `kabinet-backup-${new Date().toISOString().slice(0,10)}.json`}); document.body.append(a); a.click(); a.remove();
+      toast('Копия скачана на это устройство');
+    }}, '⬇ Скачать копию сейчас'),
+    S.me.owner ? el('button',{class:'btn sec', onclick: async () => {
+      if (!confirm('Создать новый ключ для автоматической копии? Старый ключ перестанет работать — его нужно будет заменить в Google Apps Script.')) return;
+      const r = await api('backup_key_new', {}); if (!r) return;
+      prompt('Новый ключ (показывается один раз). Скопируйте его в Google Apps Script → Свойства скрипта → BACKUP_KEY:', r.key);
+    }}, '🔑 Новый ключ для автокопии') : null));
+  W.append(c3); return W;
 }
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { const o = document.querySelector('.ov'); if (o) o.remove(); } });
