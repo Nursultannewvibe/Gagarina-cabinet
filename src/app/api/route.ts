@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db, state, act, sessionAcc, COOKIE, HttpError, tokHash } from "@/lib/server";
+import { db, state, act, sessionAcc, COOKIE, HttpError, tokHash, backupByKey } from "@/lib/server";
 import { SEC_HEADERS } from "@/lib/headers";
 const H = { "cache-control": "no-store", ...SEC_HEADERS };
 
@@ -22,6 +22,8 @@ export async function POST(req: NextRequest) {
   try {
     if (req.headers.get("x-zk") !== "1") return NextResponse.json({ error: "bad request" }, { status: 400 }); // защита от CSRF с чужих форм
     const D = await db();
+    const bkey = req.headers.get("x-backup-key");
+    if (bkey !== null) return NextResponse.json(await backupByKey(D, bkey), { headers: H });
     const token = req.cookies.get(COOKIE)?.value;
     const me = await sessionAcc(D, token);
     const body: any = await req.json().catch(() => ({}));
