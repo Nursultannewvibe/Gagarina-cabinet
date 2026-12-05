@@ -50,9 +50,12 @@ const goodPass = (p: string) => typeof p === "string" && p.length >= 6 && p.leng
 
 // ---------- сессии
 export const COOKIE = "zk_session";
+// в базе хранится только SHA-256 токена: утечка базы не даёт войти чужими сессиями
+export async function tokHash(t: string) { return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t))); }
 export async function sessionAcc(D: D1Database, token: string | undefined): Promise<Acc | null> {
-  if (!token) return null;
-  const r = await D.prepare("SELECT a.*, r.perms AS perms, r.name AS role_name FROM sessions s JOIN accounts a ON a.id = s.account_id LEFT JOIN roles r ON r.id = a.role_id WHERE s.token = ? AND s.expires > ?").bind(token, nowIso()).first<Acc>();
+  if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
+  const th = await tokHash(token);
+  const r = await D.prepare("SELECT a.*, r.perms AS perms, r.name AS role_name FROM sessions s JOIN accounts a ON a.id = s.account_id LEFT JOIN roles r ON r.id = a.role_id WHERE s.token = ? AND s.expires > ?").bind(th, nowIso()).first<Acc>();
   return r ?? null;
 }
 
@@ -147,11 +150,17 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
     }
     case "login": {
       const n = normPh(a.phone); if (n.length !== 10) fail(400, "Введите номер полностью");
+      // защита от перебора паролей по многим номерам с одного адреса: 20 ошибок за 15 минут
+      const ipKey = "ip:" + String(a._ip || "?").slice(0, 64);
+      const fi = await D.prepare("SELECT count, until FROM login_fails WHERE phone = ?").bind(ipKey).first<{ count: number; until: string | null }>();
+      if (fi?.until && fi.until > nowIso()) fail(429, "Слишком много неудачных попыток с этого устройства. Подождите 15 минут.");
       const f = await D.prepare("SELECT count, until FROM login_fails WHERE phone = ?").bind(n).first<{ count: number; until: string | null }>();
       if (f?.until && f.until > nowIso()) fail(429, "Слишком много попыток. Попробуйте через 15 минут или обратитесь к администратору.");
       const acc = await D.prepare("SELECT * FROM accounts WHERE phone = ?").bind(fmtPh(n)).first<Acc>();
       const ok = acc ? safeEq(await hashPass(String(a.pass || ""), acc.salt), acc.pass_hash) : (await hashPass("x", "00"), false);
       if (!ok) {
+        const ci = (fi?.count || 0) + 1;
+        await D.prepare("INSERT INTO login_fails (phone, count, until) VALUES (?, ?, ?) ON CONFLICT(phone) DO UPDATE SET count = excluded.count, until = excluded.until").bind(ipKey, ci >= 20 ? 0 : ci, ci >= 20 ? new Date(Date.now() + 15 * 60e3).toISOString() : null).run();
         const c = (f?.count || 0) + 1;
         await D.prepare("INSERT INTO login_fails (phone, count, until) VALUES (?, ?, ?) ON CONFLICT(phone) DO UPDATE SET count = excluded.count, until = excluded.until").bind(n, c >= 5 ? 0 : c, c >= 5 ? new Date(Date.now() + 15 * 60e3).toISOString() : null).run();
         fail(401, c >= 3 && c < 5 ? `Неверный номер или пароль. Осталось попыток: ${5 - c}` : c >= 5 ? "Слишком много попыток. Вход заблокирован на 15 минут." : "Неверный номер или пароль");
@@ -159,7 +168,7 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       await D.prepare("DELETE FROM login_fails WHERE phone = ?").bind(n).run();
       const token = hex(rnd(32));
       await D.batch([
-        D.prepare("INSERT INTO sessions (token, account_id, expires) VALUES (?, ?, ?)").bind(token, acc!.id, new Date(Date.now() + 30 * 864e5).toISOString()),
+        D.prepare("INSERT INTO sessions (token, account_id, expires) VALUES (?, ?, ?)").bind(await tokHash(token), acc!.id, new Date(Date.now() + 30 * 864e5).toISOString()),
         D.prepare("UPDATE accounts SET last_login = ? WHERE id = ?").bind(today(), acc!.id),
         D.prepare("DELETE FROM sessions WHERE expires < ?").bind(nowIso()),
       ]);
@@ -176,7 +185,7 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       await D.batch([
         D.prepare("UPDATE accounts SET pass_hash = ?, salt = ?, temp = 0 WHERE id = ?").bind(h.pass_hash, h.salt, me!.id),
         D.prepare("DELETE FROM sessions WHERE account_id = ?").bind(me!.id),
-        D.prepare("INSERT INTO sessions (token, account_id, expires) VALUES (?, ?, ?)").bind(token, me!.id, new Date(Date.now() + 30 * 864e5).toISOString()),
+        D.prepare("INSERT INTO sessions (token, account_id, expires) VALUES (?, ?, ?)").bind(await tokHash(token), me!.id, new Date(Date.now() + 30 * 864e5).toISOString()),
       ]);
       setCookie(token, 30 * 86400);
       return { ok: true };
@@ -201,6 +210,7 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       need(SUBJ.includes(a.subj) && /^\d{4}-\d{2}$/.test(a.month), "Неверные данные");
       need(can(M, "scores_edit"), "Нет права вносить баллы");
       need(canSubj(M, a.subj), "Это не ваш предмет");
+      need(await D.prepare("SELECT 1 FROM students WHERE id = ? AND archived = 0").bind(a.sid).first(), "Ученик не найден");
       const p = await D.prepare("SELECT published FROM months WHERE month = ?").bind(a.month).first<{ published: number }>();
       if (p?.published && !can(M, "scores_edit_published")) fail(403, "Месяц опубликован — исправления через администратора");
       const v = a.val === null || a.val === "" ? null : Number(a.val);
@@ -213,11 +223,12 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       ]);
       return { ok: true };
     }
-    case "month_add": { need(/^\d{4}-\d{2}$/.test(a.month)); await D.prepare("INSERT OR IGNORE INTO months (month, published) VALUES (?, 0)").bind(a.month).run(); return { ok: true }; }
+    case "month_add": { need(can(M, "scores_edit"), "Нет права"); need(/^\d{4}-\d{2}$/.test(a.month)); await D.prepare("INSERT OR IGNORE INTO months (month, published) VALUES (?, 0)").bind(a.month).run(); return { ok: true }; }
     case "comment_add": {
       need(can(M, "comments_write"), "Нет права писать комментарии");
       need(String(a.text || "").trim().length >= 3, "Напишите комментарий");
       need(["praise", "work", "hw", "beh"].includes(a.type) && ["parent", "internal"].includes(a.vis), "Неверные данные");
+      need(await D.prepare("SELECT 1 FROM students WHERE id = ? AND archived = 0").bind(a.sid).first(), "Ученик не найден");
       await D.prepare("INSERT INTO comments (student_id, author_id, type, text, vis, date) VALUES (?, ?, ?, ?, ?, ?)").bind(a.sid, M.id, a.type, String(a.text).trim().slice(0, 2000), a.vis, today()).run();
       return { ok: true };
     }
@@ -247,7 +258,7 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       await D.prepare("INSERT INTO qmarks (qtest_id, student_id, marks) VALUES (?, ?, ?) ON CONFLICT(qtest_id, student_id) DO UPDATE SET marks = excluded.marks").bind(a.qid, a.sid, a.marks).run();
       return { ok: true };
     }
-    case "qtest_pub": { need(can(M, "qtests_write"), "Нет права на тесты по вопросам"); await D.prepare("UPDATE qtests SET published = ? WHERE id = ?").bind(a.pub ? 1 : 0, a.qid).run(); return { ok: true }; }
+    case "qtest_pub": { need(can(M, "qtests_write"), "Нет права на тесты по вопросам"); const qq = await D.prepare("SELECT subj FROM qtests WHERE id = ?").bind(a.qid).first<{ subj: string }>(); need(!!qq && canSubj(M, qq!.subj), "Это не ваш предмет"); await D.prepare("UPDATE qtests SET published = ? WHERE id = ?").bind(a.pub ? 1 : 0, a.qid).run(); return { ok: true }; }
     case "ocr": need(can(M, "qtests_write"), "Нет права на тесты по вопросам"); return ocr(D, a);
   }
   switch (t) {
@@ -431,6 +442,8 @@ async function aiReview(D: D1Database, M: Acc, a: any) {
   }
   const key = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>())?.value;
   if (!key) fail(400, "ИИ не подключён: администратор вставляет ключ Gemini в «Настройках».");
+  const used = await D.prepare("SELECT COUNT(*) AS n FROM ai_notes WHERE by_id = ? AND created > datetime('now', '-1 day')").bind(M.id).first<{ n: number }>();
+  if (!M.owner && used && used.n >= 40) fail(429, "Лимит: 40 разборов ИИ в сутки на сотрудника. Сохранённые разборы открываются без лимита.");
   const model = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>())?.value || "gemini-3.5-flash";
   const prompt = `Ты — опытный методист образовательного центра в Алматы, готовишь детей 6 класса к поступлению в НИШ.
 Ниже — обезличенные результаты одного ученика по предмету «${inp.subject}»: баллы по месяцам (и среднее группы), проценты по темам последнего теста (и средний процент группы по теме), номера вопросов с ошибками, а также методики центра по темам (methods: почему важно, что делаем, дома за 10 минут).

@@ -1,17 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db, state, act, sessionAcc, COOKIE, HttpError } from "@/lib/server";
+import { db, state, act, sessionAcc, COOKIE, HttpError, tokHash } from "@/lib/server";
+import { SEC_HEADERS } from "@/lib/headers";
+const H = { "cache-control": "no-store", ...SEC_HEADERS };
 
 export const dynamic = "force-dynamic";
 
-function cookieStr(v: string, maxAge: number) {
-  return `${COOKIE}=${v}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+// cookie живёт только под путём кабинета: остальные страницы сайта на том же домене его не получают
+function cookieStr(v: string, maxAge: number, path: string) {
+  return `${COOKIE}=${v}; Path=${path || "/"}; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
 }
 
 export async function GET(req: NextRequest) {
   try {
     const D = await db();
     const me = await sessionAcc(D, req.cookies.get(COOKIE)?.value);
-    return NextResponse.json(await state(D, me), { headers: { "cache-control": "no-store" } });
+    return NextResponse.json(await state(D, me), { headers: H });
   } catch (e) { return err(e); }
 }
 
@@ -23,16 +26,18 @@ export async function POST(req: NextRequest) {
     const me = await sessionAcc(D, token);
     const body: any = await req.json().catch(() => ({}));
     let cookie = "";
-    if (body?.action === "logout" && token) await D.prepare("DELETE FROM sessions WHERE token = ?").bind(token).run();
-    const res = await act(D, me, body, (v, age) => { cookie = cookieStr(v, age); });
-    const r = NextResponse.json(res, { headers: { "cache-control": "no-store" } });
-    if (cookie) r.headers.append("set-cookie", cookie);
+    if (body?.action === "logout" && token) await D.prepare("DELETE FROM sessions WHERE token = ?").bind(await tokHash(token)).run();
+    if (body && typeof body === "object") body._ip = req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "?";
+    const path = req.nextUrl.basePath || "/";
+    const res = await act(D, me, body, (v, age) => { cookie = cookieStr(v, age, path); });
+    const r = NextResponse.json(res, { headers: H });
+    if (cookie) { r.headers.append("set-cookie", cookie); if (path !== "/") r.headers.append("set-cookie", `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`); }
     return r;
   } catch (e) { return err(e); }
 }
 
 function err(e: unknown) {
-  if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status });
+  if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status, headers: H });
   console.error(e);
   return NextResponse.json({ error: "Ошибка сервера, попробуйте ещё раз" }, { status: 500 });
 }
