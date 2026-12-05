@@ -376,9 +376,9 @@ ${known.map((k: string) => "- " + k).join("\n")}
   const body = { contents: [{ parts: [...imgs.map(i => ({ inline_data: { mime_type: i.mime, data: i.data } })), { text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0 } };
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key! }, body: JSON.stringify(body) });
   const j: any = await r.json().catch(() => ({}));
-  if (!r.ok) fail(502, "ИИ не ответил: " + (j?.error?.message || r.status));
+  if (!r.ok) fail(424, "ИИ не ответил: " + (j?.error?.message || r.status));
   const txt = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
-  let parsed: any; try { parsed = JSON.parse(txt.replace(/^```json|```$/g, "")); } catch { fail(502, "ИИ вернул непонятный ответ, попробуйте фото чётче"); }
+  let parsed: any; try { parsed = JSON.parse(txt.replace(/^```json|```$/g, "")); } catch { fail(424, "ИИ вернул непонятный ответ, попробуйте фото чётче"); }
   const qs = (parsed.questions || []).sort((x: any, y: any) => x.n - y.n).map((q: any) => String(q.topic || "").slice(0, 150));
   need(qs.length, "ИИ не нашёл вопросов на фото");
   return { ok: true, topics: qs };
@@ -450,12 +450,12 @@ ${JSON.stringify(inp)}`;
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key! }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", responseSchema: AI_SCHEMA, temperature: 0.3 } }) });
       if (r.status === 429) fail(429, "Лимит ИИ на сегодня исчерпан, попробуйте позже.");
       const j: any = await r.json().catch(() => ({}));
-      if (!r.ok) { console.log("ai_review error", r.status); fail(502, "ИИ не ответил (" + r.status + "). Попробуйте позже."); }
+      if (!r.ok) { const msg = String(j?.error?.message || "").slice(0, 200); console.log("ai_review gemini error", r.status, msg); fail(424, "ИИ не ответил (" + r.status + "): " + msg); }
       txt = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
     }
     try { parsed = JSON.parse(txt.replace(/^\s*```json|```\s*$/g, "")); } catch { err = "bad json"; parsed = null; }
   }
-  if (!parsed) fail(502, "ИИ вернул непонятный ответ. Нажмите «Обновить разбор» ещё раз.");
+  if (!parsed) fail(424, "ИИ вернул непонятный ответ. Нажмите «Обновить разбор» ещё раз.");
   const allowed = new Set(inp.topics.map((t: any) => t.topic));
   const review = {
     summary: str(parsed.summary, 800),
