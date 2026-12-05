@@ -75,6 +75,8 @@ export async function state(D: D1Database, me: Acc | null) {
     const comments = ids.length ? (await D.prepare(`SELECT c.id, c.student_id, c.type, c.text, c.date, c.read, a.name AS author FROM comments c LEFT JOIN accounts a ON a.id = c.author_id WHERE c.vis = 'parent' AND c.student_id IN (${ph(ids)}) ORDER BY c.date DESC, c.id DESC`).bind(...ids).all()).results : [];
     const lessons = grps.length ? (await D.prepare(`SELECT id, date, subj, grp, topic, hw FROM lessons WHERE vis = 1 AND grp IN (${ph(grps)}) ORDER BY date DESC LIMIT 200`).bind(...grps).all()).results as any[] : [];
     const att = lessons.length && ids.length ? (await D.prepare(`SELECT lesson_id, student_id FROM lesson_att WHERE lesson_id IN (${ph(lessons)}) AND student_id IN (${ph(ids)})`).bind(...lessons.map(l => l.id), ...ids).all()).results as any[] : [];
+    const ts = ids.length ? (await D.prepare(`SELECT t.student_id, t.subj, t.month, t.source, t.topic, t.pct, t.n, t.ok FROM topic_scores t JOIN months mo ON mo.month = t.month AND mo.published = 1 WHERE t.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
+    const savg = grps.length ? (await D.prepare(`SELECT s.grp, sc.month, sc.subj, AVG(sc.val) AS a FROM scores sc JOIN students s ON s.id = sc.student_id WHERE s.grp IN (${ph(grps)}) AND s.archived = 0 GROUP BY s.grp, sc.month, sc.subj`).bind(...grps).all()).results as any[] : [];
     const qt = ids.length ? (await D.prepare(`SELECT q.id, q.subj, q.title, q.month, q.topics, q.fix, m.student_id, m.marks FROM qtests q JOIN qmarks m ON m.qtest_id = q.id WHERE q.published = 1 AND m.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
     return {
       me: meOut, months,
@@ -82,7 +84,9 @@ export async function state(D: D1Database, me: Acc | null) {
         months: Object.fromEntries([...pub].map(m => [m, SUBJ.map(sj => { const r = scores.find(x => x.student_id === k.id && x.month === m && x.subj === sj); return r ? r.val : null; })]).filter(([, v]) => (v as any[]).some(x => x != null))),
         lessons: lessons.filter(l => l.grp === k.grp).map(l => ({ ...l, was: att.some(a => a.lesson_id === l.id && a.student_id === k.id) })),
         qtests: qt.filter(q => q.student_id === k.id).map(q => ({ id: q.id, subj: q.subj, title: q.title, month: q.month, topics: JSON.parse(q.topics), fix: JSON.parse(q.fix), marks: q.marks })),
+        topicScores: ts.filter(t => t.student_id === k.id).map(({ student_id, ...t }) => t),
         comments: (comments as any[]).filter(c => c.student_id === k.id) })),
+      groupSubjAvg: savg.filter(a => pub.has(a.month)).map(a => ({ group: a.grp, month: a.month, subj: a.subj, avg: Math.round(a.a) })),
       groupAvg: avg.filter(a => pub.has(a.month)).map(a => ({ group: a.grp, month: a.month, avg: Math.round(a.a) })),
     };
   }
@@ -320,17 +324,23 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
 // ---------- импорт (учеников, месячных тестов, тестов по вопросам) — идемпотентно по имени ученика
 async function importData(D: D1Database, data: any) {
   need(data && Array.isArray(data.students), "Неверный файл");
-  const rep = { students: 0, scores: 0, qtests: 0 };
+  const rep = { students: 0, scores: 0, qtests: 0, topics: 0 };
   for (const s of data.students) {
     let row = await D.prepare("SELECT id FROM students WHERE name = ?").bind(s.name).first<{ id: number }>();
     if (!row) { const r = await D.prepare("INSERT INTO students (name, grp, weak) VALUES (?, ?, ?)").bind(s.name, s.group, JSON.stringify(s.weak || [])).run(); row = { id: r.meta.last_row_id as number }; rep.students++; }
     else await D.prepare("UPDATE students SET grp = ?, weak = ? WHERE id = ?").bind(s.group, JSON.stringify(s.weak || []), row.id).run();
     s._id = row.id;
     const st: D1PreparedStatement[] = [];
+    for (const t of s.topics || []) {
+      if (!(SUBJ as readonly string[]).includes(t.subj) || !t.topic || !t.month) continue;
+      st.push(D.prepare("INSERT OR REPLACE INTO topic_scores (student_id, subj, month, source, topic, pct, n, ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(row.id, t.subj, t.month, String(t.source || "Диагностика"), String(t.topic), t.pct ?? null, t.n ?? null, t.ok ?? null));
+      st.push(D.prepare("INSERT OR IGNORE INTO months (month, published) VALUES (?, ?)").bind(t.month, data.published?.includes(t.month) ? 1 : 0));
+    }
     for (const [m, arr] of Object.entries(s.months || {})) {
       st.push(D.prepare("INSERT OR IGNORE INTO months (month, published) VALUES (?, ?)").bind(m, data.published?.includes(m) ? 1 : 0));
       (arr as (number | null)[]).forEach((v, i) => { if (v != null) { st.push(D.prepare("INSERT INTO scores (student_id, month, subj, val, by_id) VALUES (?, ?, ?, ?, 'import') ON CONFLICT(student_id, month, subj) DO UPDATE SET val = excluded.val").bind(row!.id, m, SUBJ[i], v)); rep.scores++; } });
     }
+    rep.topics += (s.topics || []).length;
     if (st.length) await D.batch(st);
   }
   for (const q of data.qtests || []) {

@@ -123,63 +123,145 @@ function parentHome() {
   if (!kids.length) return el('div',{class:'wrap narrow'}, el('div',{class:'card'}, el('p',null,'К вашему номеру пока не привязан ни один ребёнок. Обратитесь к администратору центра.')));
   if (!kids.some(k => k.id === pKid)) pKid = kids[0].id;
   const w = el('div');
-  if (kids.length > 1) { const sg = el('div',{class:'seg'}); kids.forEach(k => sg.append(el('button',{class: k.id === pKid ? 'on' : '', onclick: () => { pKid = k.id; render(); }}, k.name.split(' ')[0]))); w.append(el('div',{class:'wrap narrow', style:'padding-bottom:0'}, sg)); }
+  if (kids.length > 1) { const sg = el('div',{class:'seg'}); kids.forEach(k => sg.append(el('button',{class: k.id === pKid ? 'on' : '', onclick: () => { pKid = k.id; pSubj = null; render(); }}, k.name.split(' ')[0]))); w.append(el('div',{class:'wrap narrow', style:'padding-bottom:0'}, sg)); }
   w.append(parentView(kids.find(k => k.id === pKid)));
   return w;
 }
+let pSubj = null, pOpen = null;
+const ST = p => p == null ? ['нет данных','p-g','var(--g)'] : p >= 80 ? ['Освоено','p-ok','var(--ok)'] : p >= 50 ? ['В процессе','p-warn','var(--warn)'] : ['Нужна помощь','p-bad','var(--bad)'];
+const SICON = {math:'🔢', sandyq:'🧩', nat:'🌿', eng:'🇬🇧', kaz:'🇰🇿', rus:'📖'};
+function topicLib(subj, t, fix) {
+  const L = (TLIB[subj] || {})[t];
+  if (L) return {why: L[0], fix: L[1], fast: L[2]};
+  if (subj === 'eng' && /^Vocabulary/.test(t)) return {why: TLIB._vocab[0], fix: TLIB._vocab[1], fast: TLIB._vocab[2]};
+  return fix ? {fix} : null;
+}
+function kidTopics(s, subj) {
+  const out = [];
+  s.qtests.filter(q => q.subj === subj).forEach(q => {
+    const by = {};
+    q.topics.forEach((t, i) => { const ch = q.marks[i]; if (!t || ch == null || ch === '-' ) return; const o = by[t] = by[t] || {t, ok:0, all:0, wrong:[]}; o.all++; if (ch === '1') o.ok++; else o.wrong.push(i+1); });
+    const ts = Object.values(by).map(o => ({...o, p: Math.round(o.ok/o.all*100), lib: topicLib(subj, o.t, q.fix && q.fix[o.t])}));
+    if (ts.length) out.push({title: q.title, month: q.month, kind:'q', topics: ts, ok: ts.reduce((a,x) => a+x.ok, 0), all: ts.reduce((a,x) => a+x.all, 0)});
+  });
+  const src = {};
+  (s.topicScores || []).filter(t => t.subj === subj).forEach(t => { const k = t.month + '|' + t.source; (src[k] = src[k] || {title: t.source, month: t.month, kind:'d', topics:[]}).topics.push({t: t.topic, p: t.pct, ok: t.ok, all: t.n, wrong: [], lib: topicLib(subj, t.topic)}); });
+  out.push(...Object.values(src));
+  out.forEach(x => x.topics.sort((a, b) => (a.p ?? 101) - (b.p ?? 101)));
+  return out.sort((a, b) => b.month.localeCompare(a.month));
+}
 function parentView(s) {
+  if (pSubj) return subjView(s, pSubj);
   const w = el('div',{class:'wrap narrow'}); const first = s.name.split(' ')[0];
   w.append(el('h1',null,s.name), el('p',{class:'muted'}, `Группа ${s.group} · Zerdeli, Гагарина 93`));
-  const ms = Object.keys(s.months).sort().filter(m => total(s.months[m]) != null);
-  const m = ms[ms.length-1], pv = ms[ms.length-2], tot = m && total(s.months[m]), d = pv ? tot - total(s.months[pv]) : null;
+  const ms = Object.keys(s.months).sort();
+  const msT = ms.filter(m => total(s.months[m]) != null);
+  const m = ms[ms.length-1], pv = ms[ms.length-2];
+  const tot = m && total(s.months[m]), d = pv && tot != null && total(s.months[pv]) != null ? tot - total(s.months[pv]) : null;
   const ga = mm => ((S.groupAvg || []).find(x => x.group === s.group && x.month === mm) || {}).avg ?? null;
-  const k = el('div',{class:'grid g3'});
-  k.append(el('div',{class:'card kpi'}, el('div',{class:'l'}, `Месячный тест · ${m ? MON(m) : '—'}`), el('div',{class:'v'}, tot ?? '—', el('span',{class:'muted', style:'font-size:15px'},' / 1500')), el('div',{class:'s'}, d != null ? [dSpan(d), ` к прошлому месяцу`] : (m ? 'первый тест' : 'результатов пока нет'))));
   const g = m && ga(m);
-  k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},'Среднее по группе'), el('div',{class:'v'}, g ?? '—'), el('div',{class:'s'}, tot != null && g != null ? (tot >= g ? `${first} выше среднего на ${tot-g}` : `${first} ниже среднего на ${g-tot}`) : '')));
-  const unread = s.comments.filter(c => !c.read).length;
-  k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},'Комментарии учителей'), el('div',{class:'v'}, s.comments.length), el('div',{class:'s'}, unread ? el('span',{class:'pill p-bad'}, `${unread} новых`) : 'все прочитаны')));
-  w.append(k);
-  if (ms.length) {
-    const c1 = el('div',{class:'card'}); c1.append(el('h2',null,'Как меняется результат'), lineChart(ms.map(x => ({l: MON(x), v: total(s.months[x]), g: ga(x)}))));
-    const t = el('table'); t.append(el('tr',null, el('th',null,'Предмет'), ...ms.slice(-3).map(x => el('th',{class:'n'}, MON(x))), el('th',{class:'n'},'Изменение'), el('th',null,'')));
-    SUBJ.forEach(([key, nm, mx], i) => { const v = s.months[m][i], p = Math.round(v/mx*100), o = pv ? s.months[pv][i] : null;
-      t.append(el('tr',null, el('td',null,nm), ...ms.slice(-3).map(x => el('td',{class:'n'}, `${s.months[x][i] ?? '—'} / ${mx}`)), el('td',{class:'n'}, dSpan(o != null ? v - o : null)), el('td',{style:'width:110px'}, el('div',{class:'bar'}, el('i',{style:`width:${p}%;background:${pctC(p)}`}))))); });
-    c1.append(el('div',{class:'tw'}, t)); w.append(c1);
+  // итог месяца
+  const hero = el('div',{class:'card hero'});
+  hero.append(el('div',{class:'l'}, m ? `Месячный тест · ${MON(m)}` : 'Месячный тест'),
+    el('div',{class:'hv'}, tot ?? '—', el('span',null,' / 1500'), d != null ? el('span',{class:'chip ' + (d >= 0 ? 'up' : 'dn')}, (d > 0 ? '+' : '') + d + ' за месяц') : null),
+    tot != null && g != null ? el('div',{class:'muted'}, tot >= g ? `Выше среднего по группе на ${tot-g} (среднее ${g})` : `Ниже среднего по группе на ${g-tot} (среднее ${g})`) : null);
+  // главное
+  const tips = [];
+  if (m && pv) {
+    const ch = SUBJ.map(([k, nm], i) => ({k, nm, d: s.months[m][i] != null && s.months[pv][i] != null ? s.months[m][i] - s.months[pv][i] : null})).filter(x => x.d != null);
+    const up = ch.filter(x => x.d > 0).sort((a, b) => b.d - a.d)[0], dn = ch.filter(x => x.d < 0).sort((a, b) => a.d - b.d)[0];
+    if (up) tips.push(['▲', `Лучший рост — ${up.nm}: +${up.d}`]);
+    if (dn) tips.push(['▼', `Больше всего просел — ${dn.nm}: ${dn.d}. Откройте предмет, чтобы увидеть, какие темы подтянуть.`]);
   }
-  const c2 = el('div',{class:'card'}); c2.append(el('h2',null,'Комментарии учителей'));
+  const red = SUBJ.reduce((a, [k]) => a + kidTopics(s, k).slice(0,1).reduce((b, x) => b + x.topics.filter(t => t.p != null && t.p < 50).length, 0), 0);
+  if (red) tips.push(['●', `Тем, где нужна помощь: ${red}. Внутри каждого предмета — что это за тема и как помочь дома за 10 минут в день.`]);
+  if (tips.length) hero.append(el('div',{class:'tips'}, tips.map(([i, t]) => el('div',null, el('b',null,i), ' ', t))));
+  if (msT.length > 1) hero.append(lineChart(msT.map(x => ({l: MON(x), v: total(s.months[x]), g: ga(x)}))));
+  w.append(hero);
+  // предметы
+  w.append(el('h2',{style:'margin:22px 0 4px'},'Предметы'), el('p',{class:'muted small', style:'margin:0 0 10px'},'Нажмите на предмет — внутри результаты по темам и советы.'));
+  const grid = el('div',{class:'subjgrid'});
+  SUBJ.forEach(([k, nm, mx], i) => {
+    const v = m ? s.months[m][i] : null, o = pv ? s.months[pv][i] : null, p = v != null ? Math.round(v/mx*100) : null;
+    const src = kidTopics(s, k)[0]; const bad = src ? src.topics.filter(t => t.p != null && t.p < 50).length : 0;
+    grid.append(el('button',{class:'scard', onclick: () => { pSubj = k; pOpen = null; render(); scrollTo({top:0}); }},
+      el('div',{class:'sh'}, el('span',{class:'si'}, SICON[k]), el('span',{class:'sn'}, nm)),
+      el('div',{class:'sv'}, v ?? '—', el('span',null,` / ${mx}`), o != null && v != null ? el('span',{class:'chip ' + (v-o >= 0 ? 'up' : 'dn')}, (v-o > 0 ? '+' : '') + (v-o)) : null),
+      el('div',{class:'bar'}, el('i',{style:`width:${Math.max(3, p || 0)}%;background:${pctC(p || 0)}`})),
+      el('div',{class:'sf'}, src ? (bad ? el('span',{class:'pill p-bad'}, `${bad} ${bad === 1 ? 'тема' : bad < 5 ? 'темы' : 'тем'} — нужна помощь`) : el('span',{class:'pill p-ok'},'по темам всё хорошо')) : el('span',{class:'muted small'},'разбор по темам — после теста'), el('span',{class:'go'},'→'))));
+  });
+  w.append(grid);
+  // комментарии
+  const unread = s.comments.filter(c => !c.read).length;
+  const c2 = el('div',{class:'card', style:'margin-top:18px'}); c2.append(el('h2',null,'Комментарии учителей', unread ? el('span',{class:'pill p-bad', style:'margin-left:8px;vertical-align:middle'}, `${unread} новых`) : null));
   if (!s.comments.length) c2.append(el('p',{class:'muted'},'Пока комментариев нет.'));
   s.comments.forEach(c => c2.append(commentEl({...c, read: c.read}, true)));
   if (unread) api('comment_read', {sid: s.id}).then(r => { if (r) s.comments.forEach(c => c.read = 1); });
   w.append(c2);
-  if (s.lessons.length) {
-    const c = el('div',{class:'card'}); c.append(el('h2',null,'Что прошли на уроках'));
-    const miss = s.lessons.filter(l => !l.was);
-    if (miss.length) c.append(el('div',{class:'demo'}, `Пропущено тем: ${miss.length}. Попросите ребёнка взять материал у учителя — пропущенная тема чаще всего и становится пробелом.`));
-    s.lessons.slice(0, 40).forEach(l => c.append(el('div',{class:'row'}, el('span',{class:'muted small', style:'width:78px;flex:none'}, fmtD(l.date)),
-      el('div',{style:'flex:1'}, el('span',{class:'pill p-g'}, SNAME[l.subj]), ' ', el('b',null,l.topic), l.hw ? el('div',{class:'muted small'}, 'Дома: ' + l.hw) : null),
-      l.was ? el('span',{class:'pill p-ok'},'был(а)') : el('span',{class:'pill p-bad'},'пропустил(а)'))));
-    w.append(c);
-  }
-  s.qtests.forEach(q => {
-    const st = qtStats({...q, marks: {[s.id]: q.marks}}, [s.id]).filter(x => x.p != null); if (!st.length) return;
-    const ok = [...q.marks].filter(ch => ch === '1').length;
-    const c = el('div',{class:'card'}); c.append(el('h2',null, q.title), el('p',{class:'muted'}, `Верно ${ok} из ${q.topics.length}. Ниже — по темам: красное надо подтянуть.`));
-    st.forEach(x => c.append(el('div',{style:'margin:6px 0'}, el('div',{style:'display:flex;justify-content:space-between;font-size:14px;gap:8px'}, el('span',null,x.t), el('b',{style:`color:${pctC(x.p)}`}, `${x.per[0].ok}/${x.per[0].all}`)), el('div',{class:'bar'}, el('i',{style:`width:${Math.max(3,x.p)}%;background:${pctC(x.p)}`})),
-      x.p < 50 && q.fix && q.fix[x.t] ? el('div',{class:'muted small'}, 'Как помочь дома: ' + q.fix[x.t]) : null)));
-    w.append(c);
-  });
-  const qSub = new Set(s.qtests.map(q => SNAME[q.subj]));
-  const weak = s.weak.filter(x => !qSub.has(x.subj));
-  if (weak.length) { const c3 = el('div',{class:'card'}); c3.append(el('h2',null,'Над чем работаем'), el('p',{class:'muted small'},'По диагностике Zerdeli. Это темы, в которых у ребёнка пробел — их закрываем на уроках, дома можно помочь повторением.'));
-    weak.forEach(t => c3.append(el('div',{class:'row', style:'display:block'}, el('span',{class:'pill p-g'}, t.subj), ' ', el('b',null,t.topic), el('span',{class:'muted'}, ` · ${t.pct}%`), t.fix ? el('div',{class:'muted small'}, 'Как помочь дома: ' + t.fix) : null))); w.append(c3); }
   w.append(el('p',{class:'muted small'},'Вы видите данные только своего ребёнка. Результаты других детей не показываются — только среднее по группе.'));
   return w;
 }
-function lineChart(pts) {
-  const W = 640, H = 200, P = 34;
+function subjView(s, k) {
+  const i = SUBJ.findIndex(x => x[0] === k), [, nm, mx] = SUBJ[i];
+  const w = el('div',{class:'wrap narrow'});
+  w.append(el('button',{class:'btn sec sm', onclick: () => { pSubj = null; render(); scrollTo({top:0}); }}, '← Все предметы'));
+  w.append(el('h1',{style:'margin-top:12px'}, SICON[k] + ' ' + nm), el('p',{class:'muted'}, `${s.name} · группа ${s.group}`));
+  const ms = Object.keys(s.months).sort().filter(m => s.months[m][i] != null);
+  const m = ms[ms.length-1], pv = ms[ms.length-2], v = m ? s.months[m][i] : null, o = pv ? s.months[pv][i] : null;
+  const gs = mm => ((S.groupSubjAvg || []).find(x => x.group === s.group && x.month === mm && x.subj === k) || {}).avg ?? null;
+  const g = m && gs(m);
+  const k3 = el('div',{class:'grid g3 k3s'});
+  k3.append(el('div',{class:'card kpi'}, el('div',{class:'l'}, m ? `Балл · ${MON(m)}` : 'Балл'), el('div',{class:'v'}, v ?? '—', el('span',{class:'muted', style:'font-size:15px'}, ` / ${mx}`)), el('div',{class:'s'}, v != null ? `${Math.round(v/mx*100)}% от максимума` : 'результатов пока нет')));
+  k3.append(el('div',{class:'card kpi'}, el('div',{class:'l'},'К прошлому месяцу'), el('div',{class:'v'}, o != null ? dSpan(v - o) : '—'), el('div',{class:'s'}, o != null ? `${MON(pv)}: ${o}` : 'первый тест')));
+  k3.append(el('div',{class:'card kpi'}, el('div',{class:'l'},'Среднее по группе'), el('div',{class:'v'}, g ?? '—'), el('div',{class:'s'}, v != null && g != null ? (v >= g ? `выше на ${v-g}` : `ниже на ${g-v}`) : '')));
+  w.append(k3);
+  if (ms.length > 1) w.append(el('div',{class:'card'}, el('h2',null,'Как меняется балл'), lineChart(ms.map(x => ({l: MON(x), v: s.months[x][i], g: gs(x)})), mx)));
+  const srcs = kidTopics(s, k);
+  if (!srcs.length) w.append(el('div',{class:'card'}, el('h2',null,'Темы'), el('p',{class:'muted'},'По этому предмету пока нет разбора по темам. Он появится, когда учитель отметит ответы теста по вопросам — тогда здесь будет видно, какие темы освоены, а какие нужно подтянуть.')));
+  srcs.forEach((src, si) => {
+    const c = el('div',{class:'card'});
+    const cnt = [0,0,0]; src.topics.forEach(t => { if (t.p == null) return; cnt[t.p >= 80 ? 0 : t.p >= 50 ? 1 : 2]++; });
+    c.append(el('h2',null, si === 0 ? 'Темы' : 'Ранее'), el('div',{class:'muted small'}, `${src.title} · ${MON(src.month)}` + (src.kind === 'q' ? ` · верно ${src.ok} из ${src.all} вопросов` : '')),
+      el('div',{class:'legend'}, el('span',{class:'pill p-ok'}, `Освоено: ${cnt[0]}`), el('span',{class:'pill p-warn'}, `В процессе: ${cnt[1]}`), el('span',{class:'pill p-bad'}, `Нужна помощь: ${cnt[2]}`)),
+      el('p',{class:'muted small', style:'margin:6px 0 4px'},'Нажмите на тему — увидите, зачем она нужна и как помочь дома.'));
+    src.topics.forEach(t => {
+      const key = si + '|' + t.t, open = pOpen === key, [sl, sp, sc] = ST(t.p);
+      const row = el('div',{class:'trow' + (open ? ' open' : '')});
+      row.append(el('button',{class:'th', onclick: () => { pOpen = open ? null : key; render(); }},
+        el('div',{class:'tt'}, el('span',{class:'tn'}, t.t), el('span',{class:'tp', style:`color:${sc}`}, t.all ? `${t.ok}/${t.all}` : t.p != null ? t.p + '%' : '—')),
+        el('div',{class:'bar'}, el('i',{style:`width:${Math.max(3, t.p || 0)}%;background:${sc}`})),
+        el('div',{class:'tm'}, el('span',{class:'pill ' + sp}, sl), t.lib ? el('span',{class:'muted small'}, open ? 'скрыть ▲' : 'как помочь ▼') : null)));
+      if (open) {
+        const b = el('div',{class:'tb'});
+        if (t.wrong.length) b.append(el('p',null, el('b',null,'Ошибки в вопросах: '), t.wrong.map(n => '№' + n).join(', ')));
+        if (t.lib && t.lib.why) b.append(el('p',null, el('b',null,'Почему это важно. '), t.lib.why));
+        if (t.lib && t.lib.fix) b.append(el('p',null, el('b',null,'Что делаем. '), t.lib.fix));
+        if (t.lib && t.lib.fast) b.append(el('p',null, el('b',null,'Дома за 10 минут. '), t.lib.fast));
+        if (!b.childNodes.length) b.append(el('p',{class:'muted'},'Описание темы скоро добавим.'));
+        if (t.p != null && t.p >= 80) b.append(el('p',{class:'muted small'},'Тема освоена — достаточно иногда повторять.'));
+        row.append(b);
+      }
+      c.append(row);
+    });
+    w.append(c);
+  });
+  const ls = s.lessons.filter(l => l.subj === k);
+  if (ls.length) {
+    const c = el('div',{class:'card'}); c.append(el('h2',null,'Что прошли на уроках'));
+    const miss = ls.filter(l => !l.was);
+    if (miss.length) c.append(el('div',{class:'demo'}, `Пропущено тем: ${miss.length}. Пропущенная тема чаще всего и становится пробелом — попросите материал у учителя.`));
+    ls.slice(0, 30).forEach(l => c.append(el('div',{class:'row'}, el('span',{class:'muted small', style:'width:78px;flex:none'}, fmtD(l.date)),
+      el('div',{style:'flex:1'}, el('b',null,l.topic), l.hw ? el('div',{class:'muted small'}, 'Дома: ' + l.hw) : null),
+      l.was ? el('span',{class:'pill p-ok'},'был(а)') : el('span',{class:'pill p-bad'},'пропустил(а)'))));
+    w.append(c);
+  }
+  w.append(el('button',{class:'btn sec', style:'margin-top:8px', onclick: () => { pSubj = null; render(); scrollTo({top:0}); }}, '← Все предметы'));
+  return w;
+}
+function lineChart(pts, max = 1500) {
+  const W = 640, H = 200, P = 34, pad = max / 15;
   const vals = pts.flatMap(p => [p.v, p.g]).filter(v => v != null); if (!vals.length) return el('span');
-  const lo = Math.max(0, Math.min(...vals) - 100), hi = Math.min(1500, Math.max(...vals) + 100);
+  const lo = Math.max(0, Math.min(...vals) - pad), hi = Math.min(max, Math.max(...vals) + pad);
   const x = i => pts.length === 1 ? W/2 : P + i * (W - 2*P) / (pts.length - 1), y = v => H - 26 - (v - lo) / (hi - lo || 1) * (H - 50);
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS,'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.width = '100%';
   const mk = (t, a) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); svg.appendChild(e); return e; };
