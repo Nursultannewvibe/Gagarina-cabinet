@@ -30,6 +30,10 @@ const dSpan = d => d == null ? el('span',{class:'muted'},'—') : el('span',{cla
 const inp = (attrs) => el('input', Object.assign({class:'in'}, attrs));
 
 async function api(action, payload) {
+  if (DEMO && !['logout','change_password'].includes(action)) { const r = await demoApi(action, payload || {}); setTimeout(demoRefresh, 0); return r; }
+  return realApi(action, payload);
+}
+async function realApi(action, payload) {
   if (busy && action !== 'qmark_set' && action !== 'score_set') { toast('Подождите…'); return null; }
   busy = true;
   try {
@@ -41,6 +45,7 @@ async function api(action, payload) {
   finally { busy = false; }
 }
 async function load() {
+  if (DEMO) { S = DEMO.S; render(); return; }
   try { const r = await fetch(BASE + '/api', {credentials:'same-origin', cache:'no-store'}); S = await r.json(); }
   catch(e) { S = {me:null, offline:true}; }
   render();
@@ -73,11 +78,14 @@ function render() {
   if (!S) return;
   if (S.offline) { A.append(el('div',{class:'wrap narrow'}, el('div',{class:'card'}, el('h2',null,'Нет связи'), el('p',{class:'muted'},'Проверьте интернет и обновите страницу.')))); return; }
   if (!S.me) { A.append(S.needSetup ? setupView() : loginView()); return; }
-  who.append(el('span',{class:'nm'}, `${S.me.name} · ${S.me.roleName}  `), el('button',{onclick: () => { showPass = true; render(); }}, '🔑 Пароль'), ' ', el('button',{onclick: async () => { await api('logout',{}); showPass = false; await load(); }}, 'Выйти'));
+  who.append(el('span',{class:'nm'}, `${S.me.name} · ${S.me.roleName}  `), el('button',{onclick: () => { showPass = true; render(); }}, '🔑 Пароль'), ' ', el('button',{onclick: async () => { DEMO = null; await api('logout',{}); showPass = false; await load(); }}, 'Выйти'));
   if (S.me.temp || showPass) { A.append(passView(S.me.temp)); return; }
+  if (!DEMO && S.me.needOnboarding) { startDemo(); return; }
+  if (!DEMO && S.me.role !== 'parent') who.prepend(el('button',{onclick: () => { if (confirm('Открыть обучение на демо-данных? Ваши настоящие данные не изменятся.')) startDemo(); }}, '🎓 Обучение'), ' ');
   if (S.me.role === 'parent') A.append(parentHome());
   else if (S.me.owner || ADMIN_PERMS.some(can)) A.append(adminView());
   else A.append(teacherView());
+  if (DEMO) { A.append(demoPanel()); setTimeout(demoHighlight, 0); }
 }
 
 // ================= ПЕРВЫЙ ЗАПУСК / ВХОД / ПАРОЛЬ =================
@@ -452,7 +460,16 @@ function qtestTab(kids) {
       td.addEventListener('click', () => { const a = [...(q.marks[s.id] || '-'.repeat(n))]; a[i] = a[i] === '-' ? '1' : a[i] === '1' ? '0' : '-'; save(s.id, a.join('')); }); row.append(td); });
     tb.append(row);
   }
-  g.append(el('div',{class:'tw'}, tb)); W.append(g);
+  g.append(el('div',{class:'tw'}, tb));
+  const si = SUBJ.findIndex(x => x[0] === q.subj), mx = SUBJ[si][2], per = Math.round(mx / n * 10) / 10;
+  g.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('span',{class:'muted small'}, `Месячный балл = верные ответы × ${per} (максимум ${mx}). Перенос заполнит «Месячный тест» за ${MON(q.month).toLowerCase()} — вносить второй раз не нужно.`),
+    el('button',{class:'btn sec', style:'margin-left:auto', onclick: async () => {
+      const done = kids.filter(s => /[01]/.test(q.marks[s.id] || '')); if (!done.length) return toast('Сначала отметьте ответы учеников');
+      if (!DEMO && !confirm(`Записать месячный балл по предмету «${SNAME[q.subj]}» за ${MON(q.month).toLowerCase()} для ${done.length} учеников? Уже внесённые баллы перезапишутся.`)) return;
+      let ok = 0; for (const s of done) { const c = [...q.marks[s.id]].filter(x => x === '1').length; if (await api('score_set', {sid: s.id, month: q.month, subj: q.subj, val: Math.min(mx, Math.round(c * mx / n))})) ok++; }
+      await reload(`Баллы перенесены: ${ok} из ${done.length}`);
+    }}, '⇢ Перенести баллы в месячный тест')));
+  W.append(g);
   const st = qtStats(q, kids.map(s => s.id));
   const r = el('div',{class:'card'}); r.append(el('h2',null,`Где группа ${tState.group} отстаёт`));
   const tt = el('table'); tt.append(el('tr',null, el('th',null,'Тема'), el('th',{class:'n'},'Вопросов'), el('th',{class:'n'},'Средний %'), el('th',null,''), el('th',null,'Не справились (<50%)')));
@@ -476,6 +493,7 @@ function uploadFlow(subs) {
   const fi = el('input',{type:'file', accept:'image/*', multiple:''});
   fi.addEventListener('change', async () => { U.photos = []; for (const f of [...fi.files].slice(0, 8)) { try { U.photos.push(await shrink(f)); } catch(e) { toast('Не удалось прочитать ' + f.name); } } render(); });
   c.append(el('div',{class:'demo'}, '1. Сфотографируйте каждую страницу ЧИСТОГО теста — без имени и ответов ученика — и загрузите сюда (до 8 фото).'), fi);
+  if (DEMO) c.append(' ', el('button',{class:'btn sec sm', onclick: () => { U.subj = 'math'; U.photos = [demoPhoto()]; render(); }}, '📎 Взять пример фото'));
   if (U.photos.length) c.append(el('div',{class:'hdr', style:'margin:10px 0'}, U.photos.map(p => el('img',{src:p.src, style:'height:110px;border:1px solid var(--line);border-radius:8px'}))));
   const manual = el('button',{class:'btn sec', onclick: () => { const n = +prompt('Сколько вопросов в тесте?', '20'); if (n >= 3 && n <= 80) { U.topics = Array(n).fill(''); U.step = 2; render(); } }}, 'Ввести темы вручную');
   c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn dark', disabled: U.photos.length ? null : '', onclick: async () => {
@@ -629,9 +647,9 @@ function staffTab() {
     }}, sf.id ? 'Сохранить' : 'Создать и выдать пароль')));
     W.append(c);
   }
-  const t = el('table'); t.append(el('tr',null, el('th',null,'Имя'), el('th',null,'Роль'), el('th',null,'Предметы'), el('th',null,'Номер'), el('th',null,'Последний вход'), el('th',null,'')));
+  const t = el('table'); t.append(el('tr',null, el('th',null,'Имя'), el('th',null,'Роль'), el('th',null,'Предметы'), el('th',null,'Номер'), el('th',null,'Обучение'), el('th',null,'Последний вход'), el('th',null,'')));
   (S.staff || []).forEach(p => { const role = roles.find(r => r.id === p.role_id); const allS = p.owner || (role && role.perms.includes('all_subjects'));
-    t.append(el('tr',null, el('td',null,p.name), el('td',null, p.owner ? el('span',{class:'pill p-lime'},'Главный администратор') : (p.role_name || el('span',{class:'pill p-bad'},'без роли'))), el('td',{class:'small'}, allS ? 'все' : (p.subj.map(k => SNAME[k]).join(', ') || el('span',{class:'pill p-bad'},'не назначены'))), el('td',{style:'white-space:nowrap'}, p.phone || '—'), el('td',{class:'small'}, p.last_login ? fmtD(p.last_login) : '—'),
+    t.append(el('tr',null, el('td',null,p.name), el('td',null, p.owner ? el('span',{class:'pill p-lime'},'Главный администратор') : (p.role_name || el('span',{class:'pill p-bad'},'без роли'))), el('td',{class:'small'}, allS ? 'все' : (p.subj.map(k => SNAME[k]).join(', ') || el('span',{class:'pill p-bad'},'не назначены'))), el('td',{style:'white-space:nowrap'}, p.phone || '—'), el('td',{style:'white-space:nowrap'}, p.owner ? '—' : p.onboarded ? [el('span',{class:'pill p-ok'},'пройдено'), ' ', p.id === S.me.id ? null : el('button',{class:'btn sec sm', title:'Заставить пройти обучение заново', onclick: async () => { if (confirm(`${p.name} пройдёт обучение заново при следующем входе. Продолжить?`) && await api('onboard_reset', {id: p.id})) await reload('Обучение будет показано при входе'); }}, '↻')] : el('span',{class:'pill p-warn'},'не пройдено')), el('td',{class:'small'}, p.last_login ? fmtD(p.last_login) : '—'),
     el('td',{style:'white-space:nowrap'}, p.id === S.me.id ? el('button',{class:'btn sec sm', onclick: () => { sf = {id:p.id, owner:p.owner, role_id:p.role_id, name:p.name, phone:p.phone, subj:[...p.subj]}; render(); scrollTo({top:0}); }}, 'Изменить') : p.owner ? null : [el('button',{class:'btn sec sm', onclick: () => { sf = {id:p.id, role_id:p.role_id, name:p.name, phone:p.phone, subj:[...p.subj]}; render(); scrollTo({top:0}); }}, 'Изменить'), ' ',
       el('button',{class:'btn sec sm', onclick: async () => { if (!confirm(`Выдать ${p.name} новый временный пароль?`)) return; const r = await api('account_reset', {id: p.id}); if (r) { await load(); showCreds(p.name, r.phone, r.pass, null); } }}, 'Сбросить пароль'), ' ',
       el('button',{class:'btn sec sm', onclick: async () => { if (confirm(`Удалить сотрудника ${p.name}?`) && await api('account_del', {id: p.id})) await reload('Удалено'); }}, '×')]))); });
@@ -822,6 +840,114 @@ function aiBlock(s, k, src, months, nav) {
   return c;
 }
 function confirmSend() { return window.confirm('Отправить этот текст в кабинет родителя?'); }
+
+
+// ================= ОБЯЗАТЕЛЬНОЕ ОБУЧЕНИЕ (демо-песочница) =================
+// Всё происходит на вымышленных данных в браузере: сервер не трогается, кроме отметки «обучение пройдено».
+let DEMO = null;
+const DEMO_PERMS = ['reports_view','month_publish','scores_edit','scores_edit_published','all_subjects','comments_write','lessons_write','qtests_write','parents_manage','students_manage','staff_manage','settings_manage','students_view','ai_hints'];
+const DEMO_Q = ['Пайыз, концентрация','Жай бөлшек','Теңдеу','Пайыз, концентрация','Бұрыш','Ондық бөлшек','Теңдеу','Бірлескен жұмыс','Жай бөлшек','Тізбек'];
+const DEMO_QTEXT = ['Куртка 20 000 ₸, жеңілдік 15%. Қанша төлейміз?','3/4 + 1/6 = ?','2x + 7 = 19. x = ?','Ерітіндіде 200 г, оның 30%-ы тұз. Тұз неше грамм?','Сыбайлас бұрыштың бірі 65°. Екіншісі?','2,5 · 0,4 = ?','5(x − 2) = 3x + 4','Бір құбыр бассейнді 6 сағ, екіншісі 12 сағ толтырады. Бірге?','5/8 бөлігі 40. Барлығы?','2, 5, 8, 11, … келесі сан?'];
+function demoPhoto() {
+  const rows = DEMO_QTEXT.map((t, i) => `<text x="40" y="${130 + i * 46}" font-size="17" font-family="Arial">${i + 1}. ${t}</text><text x="40" y="${150 + i * 46}" font-size="13" fill="#666" font-family="Arial">A) ____   B) ____   C) ____   D) ____</text>`).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="620" height="620"><rect width="620" height="620" fill="#fff"/><text x="40" y="50" font-size="22" font-weight="bold" font-family="Arial">Айлық тест · Математика · Желтоқсан</text><text x="40" y="80" font-size="14" fill="#666" font-family="Arial">Аты-жөні: ______________   (пример чистого теста)</text>${rows}</svg>`;
+  return { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), mime: 'image/svg+xml', data: '' };
+}
+function demoState(realMe) {
+  const m0 = [null, null, null, null, null, null];
+  const kids = [
+    { id: 9001, name: 'Әли Демо', group: 'Демо-группа', weak: [], months: { '2026-11': [260, 180, 140, 150, 160, 150], '2026-12': [...m0] } },
+    { id: 9002, name: 'Дана Демо', group: 'Демо-группа', weak: [], months: { '2026-11': [170, 120, 110, 90, 140, 120], '2026-12': [...m0] } },
+  ];
+  return {
+    me: { id: 'demo-me', role: 'teacher', name: realMe.name, phone: realMe.phone, temp: false, owner: false, subj: SUBJ.map(x => x[0]), perms: DEMO_PERMS, roleName: 'Обучение · демо-режим' },
+    months: [{ month: '2026-11', published: 1 }, { month: '2026-12', published: 0 }],
+    students: kids, comments: [], lessons: [], qtests: [], topicScores: [],
+    staff: [{ id: 'demo-me', name: realMe.name, role_id: 'r_teacher', role_name: 'Учитель', owner: 0, onboarded: 0, subj: SUBJ.map(x => x[0]), last_login: null, temp: 0, phone: realMe.phone }],
+    parents: [], roles: [], permList: [], settings: { geminiSet: true, geminiModel: 'gemini-3.5-flash' },
+  };
+}
+function startDemo() {
+  DEMO = { S: demoState(S.me), step: 0, min: false, real: S.me, nextId: 9100 };
+  aState = { tab: 'students' }; cState = { view: 'list', sid: null, subj: null, open: null, q: '', grp: '' }; qState = { id: null, upload: null };
+  S = DEMO.S; render(); scrollTo({ top: 0 });
+}
+const demoNew = () => DEMO && DEMO.S.students.find(s => s._new);
+function demoApi(action, a) {
+  const D = DEMO.S, sid = x => D.students.find(s => s.id === +x);
+  switch (action) {
+    case 'student_save': {
+      const name = String(a.name || '').trim(); if (name.length < 2) { toast('Впишите имя ученика'); return null; }
+      if (a.id) { const s = sid(a.id); if (s) s.name = name; return { ok: true }; }
+      if (demoNew()) { toast('В обучении достаточно одного своего ученика'); return null; }
+      D.students.push({ id: DEMO.nextId++, name, group: 'Демо-группа', weak: [], months: { '2026-11': [null, null, null, null, null, null], '2026-12': [null, null, null, null, null, null] }, _new: true });
+      if (a.group && a.group.trim() !== 'Демо-группа') toast('В обучении все ученики в «Демо-группе»');
+      return { ok: true };
+    }
+    case 'student_archive': toast('В обучении удалять не нужно'); return null;
+    case 'score_set': { const s = sid(a.sid); const i = SUBJ.findIndex(x => x[0] === a.subj); (s.months[a.month] = s.months[a.month] || [null, null, null, null, null, null])[i] = a.val; return { ok: true }; }
+    case 'month_pub': { const m = D.months.find(x => x.month === a.month); if (m) m.published = a.pub ? 1 : 0; else D.months.push({ month: a.month, published: a.pub ? 1 : 0 }); return { ok: true }; }
+    case 'ocr': return new Promise(r => setTimeout(() => r({ ok: true, topics: [...DEMO_Q] }), 1200));
+    case 'qtest_create': { const id = DEMO.nextId++; const n = a.topics.length, mk = bad => Array.from({ length: n }, (_, i) => bad.includes(i + 1) ? '0' : '1').join('');
+      D.qtests.push({ id, subj: a.subj, title: a.title, month: a.month, grp: a.group, topics: a.topics, fix: {}, published: false, marks: { 9001: mk([4, 8]), 9002: mk([1, 2, 4, 8, 9]) } }); return { ok: true, id }; }
+    case 'qmark_set': { const q = D.qtests.find(x => x.id === a.qid); q.marks[a.sid] = a.marks; return { ok: true }; }
+    case 'qtest_pub': { const q = D.qtests.find(x => x.id === a.qid); q.published = !!a.pub; return { ok: true }; }
+    case 'lesson_add': { D.lessons.unshift({ id: DEMO.nextId++, date: a.date, subj: a.subj, grp: a.group, topic: a.topic, hw: a.hw || '', vis: true, author_id: 'demo-me', sids: (a.sids || []).map(Number) }); return { ok: true }; }
+    case 'lesson_del': D.lessons = D.lessons.filter(l => l.id !== a.id); return { ok: true };
+    case 'comment_add': { if (String(a.text || '').trim().length < 3) { toast('Напишите комментарий'); return null; } D.comments.unshift({ id: DEMO.nextId++, student_id: +a.sid, author_id: 'demo-me', author: D.me.name, type: a.type, text: a.text, vis: a.vis, date: new Date().toISOString().slice(0, 10), read: 0 }); return { ok: true }; }
+    case 'ai_review': {
+      const ts = (a.topics || []).filter(t => t.p != null).sort((x, y) => x.p - y.p); const weak = ts.filter(t => t.p < 50).slice(0, 3), strong = ts.filter(t => t.p >= 80)[0];
+      return new Promise(r => setTimeout(() => r({ ok: true, cached: false, review: {
+        summary: `Демо-разбор. Слабее всего: ${weak.map(t => t.t).join(', ') || 'нет'}. ${strong ? 'Хорошо получилось: ' + strong.t + '.' : ''}`,
+        priorities: weak.map(t => ({ topic: t.t, why: 'В тесте ошибки по этой теме — она нужна для задач НИШ.', plan_2weeks: 'Разобрать правило, дать 10 заданий по теме, через неделю мини-проверка из 3 задач.', home_10min: 'Решить 2 задачи по теме и объяснить взрослому, как решал.' })),
+        teacher_note: 'Это пример: в реальной работе текст пишет ИИ по настоящим результатам ученика.',
+        parent_message_ru: `Ваш ребёнок ${strong ? 'хорошо справился с темой «' + strong.t + '»' : 'старается на уроках'}. Сейчас работаем над темой «${(weak[0] || ts[0] || {t: '—'}).t}». Дома помогут 10 минут в день: 2 задачи по теме.`,
+        parent_message_kz: `Балаңыз ${strong ? '«' + strong.t + '» тақырыбын жақсы меңгерді' : 'сабақта тырысып жүр'}. Қазір «${(weak[0] || ts[0] || {t: '—'}).t}» тақырыбын пысықтап жатырмыз. Үйде күніне 10 минут, 2 есеп жеткілікті.` } }), 900));
+    }
+    case 'comment_read': return { ok: true };
+    default: toast('В обучении это действие не нужно'); return null;
+  }
+}
+const DEMO_STEPS = [
+  { t: 'Добро пожаловать!', d: 'Это короткое обучение на ДЕМО-данных — ничего реального вы не испортите. Пройдите все шаги по порядку: кнопка «Дальше» откроется, когда шаг будет выполнен. В конце вы сможете работать с настоящими учениками. Займёт 7–10 минут.', ok: () => true },
+  { t: 'Добавьте ученика', d: 'Откройте вкладку «👧 Ученики», впишите любое имя (например, своё), группу «Демо-группа» и нажмите «＋ Добавить». В реальной работе учеников добавляет администратор.', hl: ['👧 Ученики', '＋ Добавить'], ok: () => !!demoNew() },
+  { t: 'Внесите месячный балл', d: () => `Вкладка «📝 Журнал и тесты» → «📝 Месячный тест» → месяц «Декабрь». В строке «${demoNew().name}» впишите балл по АНГЛИЙСКОМУ (например, 150 из 200). Сохраняется само.`, hl: ['📝 Журнал и тесты', '📝 Месячный тест', 'Декабрь'], ok: () => demoNew().months['2026-12'][3] != null },
+  { t: 'Создайте тест по фото', d: 'Вкладка «📷 Тест по вопросам» → «＋ Новый тест по фото». Предмет — Математика. Нажмите «📎 Взять пример фото» (в работе вы фотографируете чистый лист теста телефоном), затем «2. Распознать вопросы (ИИ)». ИИ сам подберёт тему к каждому вопросу — проверьте и нажмите «4. Сохранить тест».', hl: ['📷 Тест по вопросам', '＋ Новый тест по фото', '📎 Взять пример фото', '2. Распознать вопросы (ИИ)', '4. Сохранить тест'], ok: () => DEMO.S.qtests.length > 0 },
+  { t: 'Отметьте ошибки ученика', d: () => `Допустим, ${demoNew().name} ошибся в вопросах 1 и 4. Вопрос 1 — про скидку 15%, поэтому ИИ записал тему «${DEMO.S.qtests[0].topics[0]}». В строке ученика в поле «Ошибки» впишите «1, 4» и нажмите Enter или кликните мимо. Остальные вопросы станут верными. Так по каждой теме считается %.`, hl: [], ok: () => { const q = DEMO.S.qtests[0], m = q && q.marks[demoNew().id]; return !!m && m.includes('0'); } },
+  { t: 'Перенесите баллы в месячный тест', d: 'Ниже таблицы нажмите «⇢ Перенести баллы в месячный тест». Балл по математике посчитается сам из верных ответов — вносить его второй раз не нужно.', hl: ['⇢ Перенести баллы в месячный тест'], ok: () => demoNew().months['2026-12'][0] != null },
+  { t: 'Покажите результаты родителям', d: 'В блоке «Где группа отстаёт» видно темы, по которым нужен общий урок. Нажмите «Показать родителям» — родитель увидит разбор по темам в своём кабинете.', hl: ['Показать родителям'], ok: () => DEMO.S.qtests.some(q => q.published) },
+  { t: 'Отметьте пройденную тему', d: 'Вкладка «📚 Пройденные темы». Предмет — Математика, тема — например «Пайыз, концентрация». Галочка — ребёнок был на уроке; снимите галочку у отсутствующего. Сохраните.', hl: ['📚 Пройденные темы'], ok: () => DEMO.S.lessons.length > 0 },
+  { t: 'Откройте карточку ученика', d: () => `Вкладка «🧑‍🎓 Карточки учеников» → «${demoNew().name}» → «📚 Предметы и темы» → «Математика» → нажмите на тему, чтобы раскрыть подсказку. Здесь видно зону ученика, темы и средний % группы.`, hl: ['🧑‍🎓 Карточки учеников', '📚 Предметы и темы →'], ok: () => cState.view === 'subj' && cState.subj === 'math' && !!cState.open },
+  { t: 'Разбор ИИ и сообщение родителю', d: 'Ниже на этой же странице: «🤖 Сделать разбор». Прочитайте, поправьте текст для родителя и нажмите «Отправить родителю». Родителю ничего не уходит без вашего нажатия.', hl: ['🤖 Сделать разбор', 'Отправить родителю'], ok: () => DEMO.S.comments.some(c => c.student_id === demoNew().id && c.vis === 'parent') },
+  { t: 'Готово! 🎉', d: 'Вы прошли весь путь: ученик → месячный балл → тест по фото → ошибки по вопросам → темы → карточка → разбор ИИ → сообщение родителю. Нажмите «Начать работу» — откроются ваши настоящие группы.', ok: () => true, last: true },
+];
+function demoPanel() {
+  const st = DEMO_STEPS[DEMO.step], done = st.ok(), n = DEMO_STEPS.length;
+  const p = el('div', { class: 'demopanel' + (DEMO.min ? ' min' : '') });
+  const head = el('div', { class: 'dp-h' }, el('b', null, `Обучение · шаг ${DEMO.step + 1} из ${n}`), el('button', { class: 'dp-t', onclick: () => { DEMO.min = !DEMO.min; render(); } }, DEMO.min ? 'показать ▲' : 'свернуть ▼'));
+  p.append(head, el('div', { class: 'bar', style: 'margin:6px 0 8px' }, el('i', { style: `width:${Math.round(DEMO.step / (n - 1) * 100)}%;background:var(--lime)` })));
+  if (DEMO.min) return p;
+  p.append(el('div', { class: 'dp-title' }, st.t), el('div', { class: 'dp-d' }, typeof st.d === 'function' ? st.d() : st.d));
+  p.append(el('div', { class: 'hdr', style: 'margin-top:10px' },
+    DEMO.step > 0 && !st.last ? el('span', { class: 'pill ' + (done ? 'p-ok' : 'p-warn') }, done ? '✓ шаг выполнен' : 'выполните шаг') : null,
+    el('button', { class: 'btn', style: 'margin-left:auto', disabled: done ? null : '', onclick: async () => {
+      if (!st.ok()) return;
+      if (st.last) {
+        const r = await realApi('onboard_done', {}); if (!r) return;
+        DEMO = null; aState = { tab: 'cards' }; tState.tab = 'cards'; cState = { view: 'list', sid: null, subj: null, open: null, q: '', grp: '' }; qState = { id: null, upload: null };
+        toast('Обучение пройдено. Удачной работы!'); await load(); scrollTo({ top: 0 }); return;
+      }
+      DEMO.step++; DEMO.min = false; render();
+    } }, st.last ? 'Начать работу' : DEMO.step === 0 ? 'Начать' : 'Дальше →')));
+  return p;
+}
+function demoRefresh() { const o = document.querySelector('.demopanel'); if (DEMO && o) { o.replaceWith(demoPanel()); demoHighlight(); } }
+function demoHighlight() {
+  document.querySelectorAll('.hlx').forEach(e => e.classList.remove('hlx'));
+  if (!DEMO) return; const st = DEMO_STEPS[DEMO.step]; if (!st.hl || st.ok()) return;
+  const bs = [...document.querySelectorAll('button')];
+  for (const label of st.hl) { const b = bs.find(x => x.textContent.trim().startsWith(label) && !x.closest('.demopanel')); if (b && !b.classList.contains('on')) { b.classList.add('hlx'); break; } }
+}
 
 load();
 })();

@@ -20,7 +20,7 @@ export const PERMS: [string, string][] = [
 ];
 const PERM_IDS = PERMS.map(p => p[0]);
 
-type Acc = { id: string; role: string; name: string; phone: string; temp: number; subj: string; pass_hash: string; salt: string; owner: number; role_id: string | null; perms: string | null; role_name: string | null };
+type Acc = { id: string; role: string; name: string; phone: string; temp: number; subj: string; pass_hash: string; salt: string; owner: number; onboarded: number; role_id: string | null; perms: string | null; role_name: string | null };
 export class HttpError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 const fail = (status: number, msg: string): never => { throw new HttpError(status, msg); };
 
@@ -67,6 +67,7 @@ export async function state(D: D1Database, me: Acc | null) {
   const months = (await D.prepare("SELECT month, published FROM months ORDER BY month").all()).results as { month: string; published: number }[];
   const pub = new Set(months.filter(m => m.published).map(m => m.month));
 
+  if (me.role !== "parent" && !me.owner && !me.onboarded) return { me: { ...meOut, needOnboarding: true } };
   if (me.role === "parent") {
     const kids = (await D.prepare("SELECT s.id, s.name, s.grp, s.weak FROM students s JOIN parent_kids pk ON pk.student_id = s.id WHERE pk.parent_id = ? AND s.archived = 0").bind(me.id).all()).results as any[];
     const ids = kids.map(k => k.id); const grps = [...new Set(kids.map(k => k.grp))];
@@ -100,7 +101,7 @@ export async function state(D: D1Database, me: Acc | null) {
   const lessons = (await D.prepare("SELECT l.*, (SELECT json_group_array(student_id) FROM lesson_att WHERE lesson_id = l.id) AS sids FROM lessons l ORDER BY date DESC").all()).results as any[];
   const qtests = (await D.prepare("SELECT * FROM qtests ORDER BY id").all()).results as any[];
   const qm = (await D.prepare("SELECT * FROM qmarks").all()).results as any[];
-  const staff = (await D.prepare("SELECT a.id, a.role_id, a.owner, r.name AS role_name, a.name, a.subj, a.last_login, a.temp" + (can(me, "staff_manage") ? ", a.phone" : "") + " FROM accounts a LEFT JOIN roles r ON r.id = a.role_id WHERE a.role != 'parent' ORDER BY a.owner DESC, r.sort, a.name").all()).results as any[];
+  const staff = (await D.prepare("SELECT a.id, a.role_id, a.owner, a.onboarded, r.name AS role_name, a.name, a.subj, a.last_login, a.temp" + (can(me, "staff_manage") ? ", a.phone" : "") + " FROM accounts a LEFT JOIN roles r ON r.id = a.role_id WHERE a.role != 'parent' ORDER BY a.owner DESC, r.sort, a.name").all()).results as any[];
   const out: any = {
     me: meOut, months,
     students: students.map(s => ({ id: s.id, name: s.name, group: s.grp, weak: JSON.parse(s.weak),
@@ -184,6 +185,8 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
   if (!me || me.temp) fail(401, "Войдите заново");
   const M = me!;
 
+  if (t === "onboard_done") { need(M && M.role !== "parent", "Нет доступа"); await D.prepare("UPDATE accounts SET onboarded = 1 WHERE id = ?").bind(M!.id).run(); return { ok: true }; }
+  if (M && M.role !== "parent" && !M.owner && !M.onboarded) fail(403, "Сначала пройдите обучение — оно откроется при входе.");
   switch (t) {
     case "comment_read": {
       need(M.role === "parent");
@@ -292,6 +295,11 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       const pass = tmpPass(); const h = await makeHash(pass);
       await D.batch([D.prepare("UPDATE accounts SET pass_hash = ?, salt = ?, temp = 1 WHERE id = ?").bind(h.pass_hash, h.salt, a.id), D.prepare("DELETE FROM sessions WHERE account_id = ?").bind(a.id)]);
       return { ok: true, pass, phone: acc!.phone };
+    }
+    case "onboard_reset": {
+      need(can(M, "staff_manage"), "Нет доступа");
+      const acc = await D.prepare("SELECT owner, role FROM accounts WHERE id = ?").bind(a.id).first<{ owner: number; role: string }>(); need(acc && acc.role !== "parent" && !acc.owner, "Не найдено");
+      await D.prepare("UPDATE accounts SET onboarded = 0 WHERE id = ?").bind(a.id).run(); return { ok: true };
     }
     case "role_save": {
       need(M.owner, "Роли создаёт только главный администратор");
