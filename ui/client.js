@@ -1,0 +1,569 @@
+(function(){
+'use strict';
+const BASE = location.pathname.replace(/\/+$/, '');
+const SUBJ = [['math','Математика',400],['sandyq','Сандық сипаттама',300],['nat','Жаратылыстану',200],['eng','Ағылшын',200],['kaz','Қазақ тілі',200],['rus','Орыс тілі',200]];
+const SNAME = {math:'Математика',sandyq:'Сандық сипаттама',nat:'Жаратылыстану',eng:'Английский',kaz:'Қазақ тілі',rus:'Русский язык'};
+const MONN = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+const MON = k => MONN[+k.slice(5,7)-1] + (k.slice(0,4) !== String(new Date().getFullYear()) ? ' ' + k.slice(0,4) : '');
+const ROLE = {admin:'Администратор', curator:'Куратор', teacher:'Учитель', parent:'Родитель'};
+const CTYPE = {praise:['Похвала','p-ok',''], work:['Над чем работать','p-warn','t-work'], hw:['Домашнее задание','p-g','t-hw'], beh:['Поведение / посещаемость','p-bad','t-beh']};
+const TPL = {
+  praise:['Хорошо поработал(а) на уроке, видно старание.','Результат вырос — спасибо за домашнюю работу.','Активно отвечает, помогает другим.'],
+  work:['Нужно закрепить тему: ','Есть пробел в базовой теме, дома 15 минут в день на: ','Ошибки из-за невнимательности — проверять ответ перед сдачей.'],
+  hw:['Дома: 5 задач на тему ','Повторить правило и сделать упражнение: ','Прочитать текст и пересказать основную мысль.'],
+  beh:['Опоздал(а) на урок.','Не сделал(а) домашнее задание.','Отвлекается на уроке, прошу поговорить дома.'],
+};
+const today = new Date(Date.now() + 5*3600e3).toISOString().slice(0,10);
+const curMonth = today.slice(0,7);
+
+let S = null, busy = false, showPass = false;
+
+// ---------- утилиты
+const $ = s => document.querySelector(s);
+const el = (t, a, ...ch) => { const e = document.createElement(t); if (a) for (const [k,v] of Object.entries(a)) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v != null && v !== false) e.setAttribute(k, v); } for (const c of ch.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : String(c)); return e; };
+const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); };
+const fmtD = d => { const [y,m,dd] = d.split('-'); return `${+dd}.${m}.${y}`; };
+const normPh = p => (p || '').replace(/\D/g,'').replace(/^8/,'7').slice(-10);
+const total = arr => arr && arr.length === 6 && arr.every(v => v != null) ? arr.reduce((a,b) => a+b, 0) : null;
+const pctC = p => p >= 75 ? 'var(--ok)' : p >= 50 ? 'var(--warn)' : 'var(--bad)';
+const dSpan = d => d == null ? el('span',{class:'muted'},'—') : el('span',{class: d > 0 ? 'up' : d < 0 ? 'dn' : ''}, (d > 0 ? '+' : '') + d);
+const inp = (attrs) => el('input', Object.assign({class:'in'}, attrs));
+
+async function api(action, payload) {
+  if (busy && action !== 'qmark_set' && action !== 'score_set') { toast('Подождите…'); return null; }
+  busy = true;
+  try {
+    const r = await fetch(BASE + '/api', {method:'POST', credentials:'same-origin', headers:{'content-type':'application/json','x-zk':'1'}, body: JSON.stringify({action, ...payload})});
+    const j = await r.json().catch(() => ({error:'Нет связи с сервером'}));
+    if (!r.ok) { toast(j.error || 'Ошибка'); if (r.status === 401 && S && S.me) await load(); return null; }
+    return j;
+  } catch(e) { toast('Нет интернета. Попробуйте ещё раз.'); return null; }
+  finally { busy = false; }
+}
+async function load() {
+  try { const r = await fetch(BASE + '/api', {credentials:'same-origin', cache:'no-store'}); S = await r.json(); }
+  catch(e) { S = {me:null, offline:true}; }
+  render();
+}
+const reload = async (msg) => { if (msg) toast(msg); await load(); };
+
+// ---------- данные сотрудника
+const sById = id => (S.students || []).find(s => s.id === +id) || (S.kids || []).find(s => s.id === +id);
+const staffName = id => ((S.staff || []).find(x => x.id === id) || {}).name || '—';
+const groups = () => [...new Set((S.students || []).map(s => s.group))].sort();
+const MKEYS = () => { const ks = (S.months || []).map(m => m.month); return [...new Set(ks)].sort(); };
+const isPub = m => !!(S.months || []).find(x => x.month === m && x.published);
+const pubMonths = () => MKEYS().filter(isPub);
+const grpAvg = (g, m) => { const xs = (S.students || []).filter(s => s.group === g && total(s.months[m]) != null).map(s => total(s.months[m])); return xs.length ? Math.round(xs.reduce((a,b)=>a+b,0)/xs.length) : null; };
+const mySubj = () => ['admin','curator'].includes(S.me.role) ? SUBJ.map(x => x[0]) : S.me.subj;
+const topicsFor = k => [...new Set([...(S.qtests || []).filter(q => q.subj === k).flatMap(q => q.topics), ...(S.lessons || []).filter(l => l.subj === k).map(l => l.topic), ...(S.students || []).flatMap(s => s.weak.filter(w => SNAME[k] === w.subj || (k === 'eng' && w.subj === 'Английский')).map(w => w.topic))])].sort();
+function qtStats(q, sids) {
+  const top = [...new Set(q.topics)];
+  return top.map(t => { const idx = q.topics.map((x,i) => x === t ? i : -1).filter(i => i >= 0);
+    const per = sids.filter(id => q.marks[id] && idx.some(i => '01'.includes(q.marks[id][i]))).map(id => { const ok = idx.filter(i => q.marks[id][i] === '1').length, all = idx.filter(i => '01'.includes(q.marks[id][i])).length; return {id, ok, all, p: all ? Math.round(ok/all*100) : null}; });
+    const ok = per.reduce((a,x) => a + x.ok, 0), all = per.reduce((a,x) => a + x.all, 0);
+    return {t, n: idx.length, p: all ? Math.round(ok/all*100) : null, per, bad: per.filter(x => x.p != null && x.p < 50)}; }).sort((a,b) => (a.p ?? 101) - (b.p ?? 101));
+}
+
+// ================= КАРКАС =================
+function render() {
+  const A = $('#app'); A.replaceChildren(); const who = $('#who'); who.replaceChildren();
+  if (!S) return;
+  if (S.offline) { A.append(el('div',{class:'wrap narrow'}, el('div',{class:'card'}, el('h2',null,'Нет связи'), el('p',{class:'muted'},'Проверьте интернет и обновите страницу.')))); return; }
+  if (!S.me) { A.append(S.needSetup ? setupView() : loginView()); return; }
+  who.append(el('span',{class:'nm'}, `${S.me.name} · ${ROLE[S.me.role]}  `), el('button',{onclick: () => { showPass = true; render(); }}, '🔑 Пароль'), ' ', el('button',{onclick: async () => { await api('logout',{}); showPass = false; await load(); }}, 'Выйти'));
+  if (S.me.temp || showPass) { A.append(passView(S.me.temp)); return; }
+  if (S.me.role === 'parent') A.append(parentHome());
+  else if (S.me.role === 'admin') A.append(adminView());
+  else A.append(teacherView());
+}
+
+// ================= ПЕРВЫЙ ЗАПУСК / ВХОД / ПАРОЛЬ =================
+function setupView() {
+  const w = el('div',{class:'wrap', style:'max-width:440px'}); w.append(el('h1',{style:'margin-top:20px'},'Первый запуск'));
+  const c = el('div',{class:'card'}); c.append(el('p',{class:'muted'},'Создайте учётную запись администратора центра. Это делается один раз — после этого форма исчезнет.'));
+  const n = inp({type:'text', placeholder:'Имя администратора'}), p = inp({type:'tel', placeholder:'Номер: +7 7__ ___ __ __'}), pw = inp({type:'password', placeholder:'Пароль: от 6 символов, буквы и цифры'});
+  c.append(n, p, pw, el('button',{class:'btn wide', onclick: async () => { if (await api('setup', {name:n.value, phone:p.value, pass:pw.value})) { toast('Администратор создан — войдите'); await load(); } }}, 'Создать администратора'));
+  w.append(c); return w;
+}
+function loginView() {
+  const w = el('div',{class:'wrap', style:'max-width:440px'});
+  w.append(el('h1',{style:'margin-top:20px'},'Вход в кабинет Zerdeli'));
+  const c = el('div',{class:'card'});
+  c.append(el('p',{class:'muted'},'Номер телефона и пароль выдаёт администратор центра Zerdeli на Гагарина 93.'));
+  const ph = inp({type:'tel', autocomplete:'username', placeholder:'Номер: +7 7__ ___ __ __'});
+  const pw = inp({type:'password', autocomplete:'current-password', placeholder:'Пароль'});
+  const go = async () => { if (normPh(ph.value).length !== 10) return toast('Введите номер полностью: 10 цифр после +7'); if (await api('login', {phone: ph.value, pass: pw.value})) await load(); };
+  [ph, pw].forEach(x => x.addEventListener('keydown', e => { if (e.key === 'Enter') go(); }));
+  c.append(ph, pw, el('button',{class:'btn wide', onclick: go}, 'Войти'), el('p',{class:'muted small', style:'margin:10px 0 0'},'Забыли пароль? Позвоните администратору — он выдаст новый временный пароль.'));
+  w.append(c); setTimeout(() => ph.focus(), 50); return w;
+}
+function passView(forced) {
+  const w = el('div',{class:'wrap', style:'max-width:440px'}); w.append(el('h1',{style:'margin-top:20px'}, forced ? 'Придумайте свой пароль' : 'Смена пароля'));
+  const c = el('div',{class:'card'});
+  if (forced) c.append(el('p',{class:'muted'},'Вы вошли по временному паролю от администратора. Придумайте свой — администратор его знать не будет.'));
+  const o = inp({type:'password', autocomplete:'current-password', placeholder:'Текущий пароль'});
+  const n1 = inp({type:'password', autocomplete:'new-password', placeholder:'Новый пароль: от 6 символов, буквы и цифры'});
+  const n2 = inp({type:'password', autocomplete:'new-password', placeholder:'Повторите новый пароль'});
+  if (!forced) c.append(o);
+  c.append(n1, n2, el('button',{class:'btn wide', onclick: async () => {
+    if (n1.value !== n2.value) return toast('Пароли не совпадают');
+    if (await api('change_password', {old: o.value, pass: n1.value})) { showPass = false; await reload('Пароль изменён'); }
+  }}, 'Сохранить пароль'));
+  if (!forced) c.append(el('button',{class:'btn sec wide', style:'margin-top:8px', onclick: () => { showPass = false; render(); }}, 'Отмена'));
+  w.append(c); return w;
+}
+
+// ================= РОДИТЕЛЬ =================
+let pKid = null;
+function parentHome() {
+  const kids = S.kids || [];
+  if (!kids.length) return el('div',{class:'wrap narrow'}, el('div',{class:'card'}, el('p',null,'К вашему номеру пока не привязан ни один ребёнок. Обратитесь к администратору центра.')));
+  if (!kids.some(k => k.id === pKid)) pKid = kids[0].id;
+  const w = el('div');
+  if (kids.length > 1) { const sg = el('div',{class:'seg'}); kids.forEach(k => sg.append(el('button',{class: k.id === pKid ? 'on' : '', onclick: () => { pKid = k.id; render(); }}, k.name.split(' ')[0]))); w.append(el('div',{class:'wrap narrow', style:'padding-bottom:0'}, sg)); }
+  w.append(parentView(kids.find(k => k.id === pKid)));
+  return w;
+}
+function parentView(s) {
+  const w = el('div',{class:'wrap narrow'}); const first = s.name.split(' ')[0];
+  w.append(el('h1',null,s.name), el('p',{class:'muted'}, `Группа ${s.group} · Zerdeli, Гагарина 93`));
+  const ms = Object.keys(s.months).sort().filter(m => total(s.months[m]) != null);
+  const m = ms[ms.length-1], pv = ms[ms.length-2], tot = m && total(s.months[m]), d = pv ? tot - total(s.months[pv]) : null;
+  const ga = mm => ((S.groupAvg || []).find(x => x.group === s.group && x.month === mm) || {}).avg ?? null;
+  const k = el('div',{class:'grid g3'});
+  k.append(el('div',{class:'card kpi'}, el('div',{class:'l'}, `Месячный тест · ${m ? MON(m) : '—'}`), el('div',{class:'v'}, tot ?? '—', el('span',{class:'muted', style:'font-size:15px'},' / 1500')), el('div',{class:'s'}, d != null ? [dSpan(d), ` к прошлому месяцу`] : (m ? 'первый тест' : 'результатов пока нет'))));
+  const g = m && ga(m);
+  k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},'Среднее по группе'), el('div',{class:'v'}, g ?? '—'), el('div',{class:'s'}, tot != null && g != null ? (tot >= g ? `${first} выше среднего на ${tot-g}` : `${first} ниже среднего на ${g-tot}`) : '')));
+  const unread = s.comments.filter(c => !c.read).length;
+  k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},'Комментарии учителей'), el('div',{class:'v'}, s.comments.length), el('div',{class:'s'}, unread ? el('span',{class:'pill p-bad'}, `${unread} новых`) : 'все прочитаны')));
+  w.append(k);
+  if (ms.length) {
+    const c1 = el('div',{class:'card'}); c1.append(el('h2',null,'Как меняется результат'), lineChart(ms.map(x => ({l: MON(x), v: total(s.months[x]), g: ga(x)}))));
+    const t = el('table'); t.append(el('tr',null, el('th',null,'Предмет'), ...ms.slice(-3).map(x => el('th',{class:'n'}, MON(x))), el('th',{class:'n'},'Изменение'), el('th',null,'')));
+    SUBJ.forEach(([key, nm, mx], i) => { const v = s.months[m][i], p = Math.round(v/mx*100), o = pv ? s.months[pv][i] : null;
+      t.append(el('tr',null, el('td',null,nm), ...ms.slice(-3).map(x => el('td',{class:'n'}, `${s.months[x][i] ?? '—'} / ${mx}`)), el('td',{class:'n'}, dSpan(o != null ? v - o : null)), el('td',{style:'width:110px'}, el('div',{class:'bar'}, el('i',{style:`width:${p}%;background:${pctC(p)}`}))))); });
+    c1.append(el('div',{class:'tw'}, t)); w.append(c1);
+  }
+  const c2 = el('div',{class:'card'}); c2.append(el('h2',null,'Комментарии учителей'));
+  if (!s.comments.length) c2.append(el('p',{class:'muted'},'Пока комментариев нет.'));
+  s.comments.forEach(c => c2.append(commentEl({...c, read: c.read}, true)));
+  if (unread) api('comment_read', {sid: s.id}).then(r => { if (r) s.comments.forEach(c => c.read = 1); });
+  w.append(c2);
+  if (s.lessons.length) {
+    const c = el('div',{class:'card'}); c.append(el('h2',null,'Что прошли на уроках'));
+    const miss = s.lessons.filter(l => !l.was);
+    if (miss.length) c.append(el('div',{class:'demo'}, `Пропущено тем: ${miss.length}. Попросите ребёнка взять материал у учителя — пропущенная тема чаще всего и становится пробелом.`));
+    s.lessons.slice(0, 40).forEach(l => c.append(el('div',{class:'row'}, el('span',{class:'muted small', style:'width:78px;flex:none'}, fmtD(l.date)),
+      el('div',{style:'flex:1'}, el('span',{class:'pill p-g'}, SNAME[l.subj]), ' ', el('b',null,l.topic), l.hw ? el('div',{class:'muted small'}, 'Дома: ' + l.hw) : null),
+      l.was ? el('span',{class:'pill p-ok'},'был(а)') : el('span',{class:'pill p-bad'},'пропустил(а)'))));
+    w.append(c);
+  }
+  s.qtests.forEach(q => {
+    const st = qtStats({...q, marks: {[s.id]: q.marks}}, [s.id]).filter(x => x.p != null); if (!st.length) return;
+    const ok = [...q.marks].filter(ch => ch === '1').length;
+    const c = el('div',{class:'card'}); c.append(el('h2',null, q.title), el('p',{class:'muted'}, `Верно ${ok} из ${q.topics.length}. Ниже — по темам: красное надо подтянуть.`));
+    st.forEach(x => c.append(el('div',{style:'margin:6px 0'}, el('div',{style:'display:flex;justify-content:space-between;font-size:14px;gap:8px'}, el('span',null,x.t), el('b',{style:`color:${pctC(x.p)}`}, `${x.per[0].ok}/${x.per[0].all}`)), el('div',{class:'bar'}, el('i',{style:`width:${Math.max(3,x.p)}%;background:${pctC(x.p)}`})),
+      x.p < 50 && q.fix && q.fix[x.t] ? el('div',{class:'muted small'}, 'Как помочь дома: ' + q.fix[x.t]) : null)));
+    w.append(c);
+  });
+  const qSub = new Set(s.qtests.map(q => SNAME[q.subj]));
+  const weak = s.weak.filter(x => !qSub.has(x.subj));
+  if (weak.length) { const c3 = el('div',{class:'card'}); c3.append(el('h2',null,'Над чем работаем'), el('p',{class:'muted small'},'По диагностике Zerdeli. Это темы, в которых у ребёнка пробел — их закрываем на уроках, дома можно помочь повторением.'));
+    weak.forEach(t => c3.append(el('div',{class:'row', style:'display:block'}, el('span',{class:'pill p-g'}, t.subj), ' ', el('b',null,t.topic), el('span',{class:'muted'}, ` · ${t.pct}%`), t.fix ? el('div',{class:'muted small'}, 'Как помочь дома: ' + t.fix) : null))); w.append(c3); }
+  w.append(el('p',{class:'muted small'},'Вы видите данные только своего ребёнка. Результаты других детей не показываются — только среднее по группе.'));
+  return w;
+}
+function lineChart(pts) {
+  const W = 640, H = 200, P = 34;
+  const vals = pts.flatMap(p => [p.v, p.g]).filter(v => v != null); if (!vals.length) return el('span');
+  const lo = Math.max(0, Math.min(...vals) - 100), hi = Math.min(1500, Math.max(...vals) + 100);
+  const x = i => pts.length === 1 ? W/2 : P + i * (W - 2*P) / (pts.length - 1), y = v => H - 26 - (v - lo) / (hi - lo || 1) * (H - 50);
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS,'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.width = '100%';
+  const mk = (t, a) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); svg.appendChild(e); return e; };
+  [lo, (lo+hi)/2, hi].forEach(v => { mk('line',{x1:P-10,x2:W-P+10,y1:y(v),y2:y(v),stroke:'#E4E4DE'}); mk('text',{x:2,y:y(v)+4,'font-size':11,fill:'#8F8F8F'}).textContent = Math.round(v); });
+  const path = (k, st, dash) => { const ps = pts.map((p,i) => p[k] != null ? `${x(i)},${y(p[k])}` : null).filter(Boolean); if (ps.length > 1) mk('polyline',{points:ps.join(' '),fill:'none',stroke:st,'stroke-width':k==='v'?3:2,'stroke-dasharray':dash||''}); };
+  path('g','#8F8F8F','5 4'); path('v','#7FA600');
+  pts.forEach((p,i) => { mk('text',{x:x(i),y:H-6,'text-anchor':'middle','font-size':12,fill:'#6C6D6D'}).textContent = p.l; if (p.v != null) { mk('circle',{cx:x(i),cy:y(p.v),r:5,fill:'#ACDF08',stroke:'#1F2421','stroke-width':1.5}); mk('text',{x:x(i),y:y(p.v)-10,'text-anchor':'middle','font-size':13,'font-weight':700,fill:'#1F2421'}).textContent = p.v; } });
+  return el('div', null, svg, el('div',{class:'muted small'}, '— ребёнок   - - среднее по группе'));
+}
+function commentEl(c, forParent) {
+  const [tl, tp, tc] = CTYPE[c.type] || CTYPE.work;
+  const box = el('div',{class:`cm ${tc} ${c.vis === 'internal' ? 'internal' : ''}`});
+  const h = el('div',{class:'h'}, forParent && !c.read ? el('span',{class:'new'}) : null, el('span',{class:'pill '+tp}, tl), el('span',null, c.author || '—'), el('span',null, fmtD(c.date)));
+  if (!forParent) h.append(c.vis === 'internal' ? el('span',{class:'pill p-g'},'🔒 только для центра') : el('span',{class:'pill ' + (c.read ? 'p-ok' : 'p-warn')}, c.read ? '✓ прочитано родителем' : 'не прочитано'));
+  box.append(h, el('div',null,c.text)); return box;
+}
+
+// ================= УЧИТЕЛЬ =================
+let tState = {tab:'test', group:null, month:null, sid:null};
+function teacherView(embedded) {
+  const w = el('div',{class: embedded ? '' : 'wrap'});
+  const gs = groups(); if (!tState.group || !gs.includes(tState.group)) tState.group = gs[0];
+  if (!embedded) w.append(el('h1',null, S.me.name), el('p',{class:'muted'}, ['admin','curator'].includes(S.me.role) ? 'Все предметы' : 'Ваши предметы: ' + (S.me.subj.map(k => SNAME[k]).join(', ') || 'не назначены — обратитесь к администратору')));
+  if (!gs.length) { w.append(el('div',{class:'card muted'},'Учеников пока нет. Администратор добавляет их во вкладке «Ученики».')); return w; }
+  const tabs = el('div',{class:'tabs'});
+  [['test','📝 Месячный тест'],['qtest','📷 Тест по вопросам'],['lessons','📚 Пройденные темы'],['comments','💬 Комментарии'],['group','📊 Моя группа']].forEach(([k, l]) => tabs.append(el('button',{class: tState.tab === k ? 'on' : '', onclick: () => { tState.tab = k; render(); }}, l)));
+  const gsel = el('select',{class:'in', style:'width:auto', onchange: e => { tState.group = e.target.value; tState.sid = null; render(); }}); gs.forEach(g => gsel.append(el('option',{value:g, selected: g === tState.group ? '' : null}, g)));
+  w.append(tabs, el('div',{style:'margin-bottom:12px'}, el('span',{class:'muted'},'Группа: '), gsel));
+  const kids = (S.students || []).filter(s => s.group === tState.group);
+  ({test: testEntry, qtest: qtestTab, lessons: lessonsTab, comments: commentDesk, group: groupStats})[tState.tab](kids).forEach ? null : null;
+  const view = ({test: testEntry, qtest: qtestTab, lessons: lessonsTab, comments: commentDesk, group: groupStats})[tState.tab](kids);
+  w.append(view); return w;
+}
+
+function testEntry(kids) {
+  const c = el('div',{class:'card'});
+  const ms = MKEYS(); if (!ms.includes(curMonth)) ms.push(curMonth);
+  if (!tState.month || !ms.includes(tState.month)) tState.month = ms.includes(curMonth) ? curMonth : ms[ms.length-1];
+  const mseg = el('div',{class:'seg'}); ms.slice(-4).forEach(m => mseg.append(el('button',{class: m === tState.month ? 'on' : '', onclick: () => { tState.month = m; render(); }}, MON(m))));
+  const m = tState.month, locked = isPub(m) && S.me.role !== 'admin';
+  c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Месячный тест'), mseg, isPub(m) ? el('span',{class:'pill p-ok'}, locked ? 'опубликован — изменения через администратора' : 'опубликован') : el('span',{class:'pill p-warn'},'черновик — родители пока не видят')));
+  const idx = mySubj().map(k => SUBJ.findIndex(x => x[0] === k));
+  const tb = el('table'); tb.append(el('tr',null, el('th',null,'Ученик'), ...idx.map(i => el('th',{class:'n'}, `${SUBJ[i][1]} (${SUBJ[i][2]})`))));
+  const prog = el('div',{class:'muted', style:'margin:8px 0'});
+  const vals = {}; kids.forEach(s => vals[s.id] = [...(s.months[m] || Array(6).fill(null))]);
+  const upd = () => { const n = kids.filter(s => idx.every(i => vals[s.id][i] != null)).length; prog.textContent = `Заполнено: ${n} из ${kids.length}. Сохраняется автоматически.`; };
+  for (const s of kids) {
+    const row = el('tr'); row.append(el('td',null,s.name));
+    for (const i of idx) {
+      const v = vals[s.id][i];
+      const x = el('input',{class:'sc' + (v != null ? ' ok' : ''), type:'number', inputmode:'numeric', min:0, max:SUBJ[i][2], step:5, value: v ?? '', disabled: locked ? '' : null});
+      x.addEventListener('change', async () => {
+        const val = x.value === '' ? null : +x.value;
+        if (val != null && (val < 0 || val > SUBJ[i][2] || !Number.isInteger(val))) { x.classList.add('err'); return toast(`Максимум по предмету — ${SUBJ[i][2]}`); }
+        x.classList.remove('err');
+        if (await api('score_set', {sid: s.id, month: m, subj: SUBJ[i][0], val})) { vals[s.id][i] = val; s.months[m] = vals[s.id]; x.classList.toggle('ok', val != null); upd(); if (!MKEYS().includes(m)) S.months.push({month:m, published:0}); }
+        else x.classList.add('err');
+      });
+      row.append(el('td',{class:'n'}, x));
+    }
+    tb.append(row);
+  }
+  upd();
+  c.append(prog, el('div',{class:'tw'}, tb), el('p',{class:'muted small'},'Вы вносите только свои предметы. Родители увидят результаты, когда администратор проверит, что всё заполнено, и нажмёт «Опубликовать».'));
+  return c;
+}
+
+function commentDesk(kids) {
+  const wrap = el('div',{class:'side'});
+  if (!tState.sid || !kids.some(s => s.id === tState.sid)) tState.sid = kids[0] && kids[0].id;
+  const mStart = curMonth + '-01';
+  const L = el('div',{class:'card list'}); L.append(el('div',{class:'muted small', style:'margin-bottom:6px'},'Красная точка — в этом месяце ещё нет комментария'));
+  kids.forEach(s => { const has = S.comments.some(c => c.student_id === s.id && c.date >= mStart); L.append(el('a',{class: s.id === tState.sid ? 'on' : '', onclick: () => { tState.sid = s.id; render(); }}, el('span',null,s.name), has ? el('span',{class:'muted'},'✓') : el('span',{class:'dot'}))); });
+  const s = sById(tState.sid); const R = el('div');
+  if (s) {
+    const ms = MKEYS().filter(m => total(s.months[m]) != null); const m = ms[ms.length-1], pv = ms[ms.length-2];
+    R.append(el('div',{class:'card'}, el('h2',null,s.name), el('div',{class:'muted'}, `${s.group} · ${m ? `${MON(m)}: ${total(s.months[m])}/1500` : 'нет месячного теста'}`, pv ? [' (', dSpan(total(s.months[m]) - total(s.months[pv])), ')'] : ''),
+      s.weak.length ? el('div',{class:'small', style:'margin-top:8px'}, el('b',null,'Слабые темы: '), s.weak.slice(0,6).map(x => `${x.topic} (${x.pct}%)`).join(', ')) : null));
+    const f = el('div',{class:'card'}); f.append(el('h3',null,'Новый комментарий'));
+    let type = 'praise', vis = 'parent';
+    const ts = el('div',{class:'seg', style:'flex-wrap:wrap'}), vs = el('div',{class:'seg'});
+    const ta = el('textarea',{class:'in', placeholder:'Что увидит родитель. Коротко и по делу: что получилось, над чем работаем, что сделать дома.'});
+    const chips = el('div',{class:'chips'});
+    const drawT = () => { ts.replaceChildren(); Object.entries(CTYPE).forEach(([k,[l]]) => ts.append(el('button',{class: k === type ? 'on' : '', onclick: () => { type = k; drawT(); }}, l))); chips.replaceChildren(el('span',{class:'muted small'},'Шаблоны: '), ...TPL[type].map(x => el('button',{onclick: () => { ta.value = x + (x.endsWith(' ') && s.weak[0] ? s.weak[0].topic + '.' : ''); ta.focus(); }}, x.length > 40 ? x.slice(0,40)+'…' : x))); };
+    const drawV = () => { vs.replaceChildren(el('button',{class: vis === 'parent' ? 'on' : '', onclick: () => { vis = 'parent'; drawV(); }}, '👨‍👩‍👧 Видит родитель'), el('button',{class: vis === 'internal' ? 'on' : '', onclick: () => { vis = 'internal'; drawV(); }}, '🔒 Только для центра')); };
+    drawT(); drawV();
+    f.append(ts, chips, ta, el('div',{class:'hdr', style:'margin-top:8px'}, vs, el('button',{class:'btn', style:'margin-left:auto', onclick: async () => {
+      if (await api('comment_add', {sid: s.id, type, text: ta.value, vis})) await reload(vis === 'parent' ? 'Отправлено — родитель увидит в кабинете' : 'Сохранено во внутренних заметках');
+    }}, 'Отправить')));
+    R.append(f);
+    const hist = S.comments.filter(c => c.student_id === s.id);
+    const H = el('div',{class:'card'}, el('h3',null,`История (${hist.length})`)); if (!hist.length) H.append(el('p',{class:'muted'},'Комментариев пока нет.'));
+    hist.forEach(c => H.append(commentEl(c, false))); R.append(H);
+  }
+  wrap.append(L, R); return wrap;
+}
+
+function groupStats(kids) {
+  const ms = MKEYS().filter(m => kids.some(s => total(s.months[m]) != null)); const m = ms[ms.length-1], pv = ms[ms.length-2];
+  const c = el('div',{class:'card'}); c.append(el('h2',null, m ? `Группа ${tState.group}: ${pv ? MON(pv) + ' → ' : ''}${MON(m)}` : `Группа ${tState.group}`));
+  if (!m) { c.append(el('p',{class:'muted'},'Месячных тестов пока нет.')); return c; }
+  const idx = mySubj().map(k => SUBJ.findIndex(x => x[0] === k));
+  const tb = el('table'); tb.append(el('tr',null, el('th',null,'Ученик'), ...idx.flatMap(i => [el('th',{class:'n'}, SUBJ[i][1]), el('th',{class:'n'},'Δ')])));
+  const rows = kids.map(s => ({s, d: idx.reduce((a,i) => a + ((s.months[m]||[])[i] ?? 0) - ((pv && s.months[pv]||[])[i] ?? 0), 0)})).sort((a,b) => a.d - b.d);
+  rows.forEach(({s}) => tb.append(el('tr',null, el('td',null,s.name), ...idx.flatMap(i => { const n = (s.months[m]||[])[i], o = pv ? (s.months[pv]||[])[i] : null; return [el('td',{class:'n'}, n ?? '—'), el('td',{class:'n'}, dSpan(n != null && o != null ? n - o : null))]; }))));
+  c.append(el('p',{class:'muted small'},'Сверху — у кого сильнее всего упало по вашим предметам. Им — комментарий родителю в первую очередь.'), el('div',{class:'tw'}, tb));
+  return c;
+}
+
+// ---------- пройденные темы
+let lState = {subj:null};
+function lessonsTab(kids) {
+  const W = el('div'); const subs = mySubj(); if (!subs.includes(lState.subj)) lState.subj = subs[0];
+  if (!subs.length) { W.append(el('div',{class:'card muted'},'Вам не назначены предметы. Обратитесь к администратору.')); return W; }
+  const f = el('div',{class:'card'}); f.append(el('h2',null,'Отметить пройденную тему'), el('p',{class:'muted small'},'Галочка — ребёнок был на уроке. Без галочки — пропустил: родитель увидит, какую тему нужно догнать.'));
+  const ss = el('select',{class:'in', style:'width:auto', onchange: e => { lState.subj = e.target.value; render(); }}); subs.forEach(k => ss.append(el('option',{value:k, selected: k === lState.subj ? '' : null}, SNAME[k])));
+  const dt = inp({type:'date', value: today, style:'width:auto'});
+  const dl = el('datalist',{id:'tl'}); topicsFor(lState.subj).forEach(x => dl.append(el('option',{value:x})));
+  const tp = inp({type:'text', list:'tl', placeholder:'Тема урока (выберите из списка или впишите)', style:'flex:1;min-width:240px'});
+  f.append(el('div',{class:'hdr'}, ss, dt, tp, dl));
+  const all = el('input',{type:'checkbox', checked:''}); const boxes = kids.map(s => ({s, cb: el('input',{type:'checkbox', checked:''})}));
+  all.addEventListener('change', () => boxes.forEach(b => b.cb.checked = all.checked));
+  const lst = el('div',{class:'cbgrid'}); boxes.forEach(({s, cb}) => lst.append(el('label',null, cb, s.name)));
+  f.append(el('label',{style:'display:flex;gap:6px;align-items:center;font-weight:600;cursor:pointer;margin-top:10px'}, all, `Вся группа ${tState.group} (${kids.length})`), lst);
+  const hw = inp({type:'text', placeholder:'Домашнее задание (необязательно)'}); const vis = el('input',{type:'checkbox', checked:''});
+  f.append(hw, el('div',{class:'hdr'}, el('label',{style:'display:flex;gap:6px;align-items:center'}, vis, 'Показать родителям'), el('button',{class:'btn', style:'margin-left:auto', onclick: async () => {
+    const sids = boxes.filter(b => b.cb.checked).map(b => b.s.id);
+    if (await api('lesson_add', {date: dt.value, subj: lState.subj, group: tState.group, topic: tp.value, sids, hw: hw.value, vis: vis.checked})) await reload(`Тема сохранена: были ${sids.length}, пропустили ${kids.length - sids.length}`);
+  }}, 'Сохранить тему')));
+  W.append(f);
+  const ls = S.lessons.filter(l => l.grp === tState.group && subs.includes(l.subj));
+  const j = el('div',{class:'card'}); j.append(el('h2',null,`Журнал тем: ${tState.group}`));
+  if (!ls.length) j.append(el('p',{class:'muted'},'Пока ни одной темы.'));
+  else { const tb = el('table'); tb.append(el('tr',null, el('th',null,'Дата'), el('th',null,'Предмет'), el('th',null,'Тема'), el('th',{class:'n'},'Были'), el('th',null,'Пропустили'), el('th',null,'ДЗ'), el('th',null,'')));
+    ls.forEach(l => { const miss = kids.filter(s => !l.sids.includes(s.id)); tb.append(el('tr',null, el('td',null,fmtD(l.date)), el('td',null,SNAME[l.subj]), el('td',null, el('b',null,l.topic), l.vis ? null : el('span',{class:'pill p-g', style:'margin-left:6px'},'скрыто')), el('td',{class:'n'}, `${kids.length - miss.length}/${kids.length}`), el('td',null, miss.length ? miss.map(s => s.name.split(' ')[0]).join(', ') : '—'), el('td',{class:'small'}, l.hw || '—'),
+      el('td',null, (l.author_id === S.me.id || S.me.role === 'admin') ? el('button',{class:'btn sec sm', onclick: async () => { if (confirm('Удалить запись о теме?') && await api('lesson_del', {id: l.id})) await reload('Удалено'); }}, '×') : null))); });
+    j.append(el('div',{class:'tw'}, tb)); }
+  W.append(j);
+  const gap = kids.map(s => ({s, miss: ls.filter(l => !l.sids.includes(s.id))})).filter(x => x.miss.length);
+  if (gap.length) { const g = el('div',{class:'card'}); g.append(el('h2',null,'Кому догнать темы'), el('p',{class:'muted small'},'Дети пропустили эти уроки. Дайте материал или разберите на консультации — иначе тема станет пробелом.'));
+    gap.forEach(({s, miss}) => g.append(el('div',{class:'row', style:'display:block'}, el('b',null,s.name), ': ', miss.map(l => `${l.topic} (${SNAME[l.subj]}, ${fmtD(l.date)})`).join('; ')))); W.append(g); }
+  return W;
+}
+
+// ---------- тест по вопросам
+let qState = {id:null, upload:null};
+function qtestTab(kids) {
+  const W = el('div'); const subs = mySubj(); const ids = new Set(kids.map(s => s.id));
+  const tests = S.qtests.filter(q => subs.includes(q.subj) && (q.grp ? q.grp === tState.group : Object.keys(q.marks).some(id => ids.has(+id))));
+  if (!tests.some(q => q.id === qState.id)) qState.id = tests[0] && tests[0].id;
+  const top = el('div',{class:'card'});
+  top.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Тесты по вопросам'), ...tests.map(q => el('button',{class:'btn ' + (q.id === qState.id && !qState.upload ? 'dark' : 'sec'), onclick: () => { qState.id = q.id; qState.upload = null; render(); }}, q.title)),
+    el('button',{class:'btn', style:'margin-left:auto', onclick: () => { qState.upload = {subj: subs[0], photos: [], step: 0}; render(); }}, '＋ Новый тест по фото')));
+  top.append(el('p',{class:'muted small', style:'margin:8px 0 0'},'Фото теста → ИИ находит вопросы и предлагает тему к каждому → вы отмечаете, кто на какой вопрос ответил неверно → видно, по каким темам группа отстаёт.'));
+  W.append(top);
+  if (qState.upload) { W.append(uploadFlow(subs)); return W; }
+  const q = S.qtests.find(x => x.id === qState.id);
+  if (!q) { W.append(el('div',{class:'card muted'},'Для этой группы тестов по вопросам пока нет. Нажмите «Новый тест по фото».')); return W; }
+  const n = q.topics.length;
+  const g = el('div',{class:'card'}); g.append(el('h3',null,'Отметьте ответы'), el('p',{class:'muted small'},'Быстро: впишите номера неверных вопросов через запятую — остальные станут верными. Или кликайте по клеткам: пусто → ✓ → ✗.'));
+  const tb = el('table',{class:'qt'});
+  const hr = el('tr',null, el('th',null,'Ученик'), el('th',null,'Ошибки (номера)'), el('th',{class:'n'},'Балл')); for (let i = 0; i < n; i++) hr.append(el('th',{class:'n', title: q.topics[i]}, i+1)); tb.append(hr);
+  const save = async (sid, str) => { if (await api('qmark_set', {qid: q.id, sid, marks: str})) { q.marks[sid] = str; render(); } };
+  for (const s of kids) {
+    const m = q.marks[s.id] || '-'.repeat(n);
+    const row = el('tr'); row.append(el('td',{style:'white-space:nowrap'}, s.name));
+    const wrong = [...m].map((c,i) => c === '0' ? i+1 : null).filter(Boolean).join(', ');
+    const x = inp({type:'text', value: /[01]/.test(m) ? wrong : '', placeholder: m.includes('1') ? 'нет ошибок' : 'напр. 3, 7, 12', style:'width:130px;padding:4px 6px;margin:0'});
+    x.addEventListener('change', () => { const bad = new Set(x.value.split(/[ ,;]+/).map(Number).filter(v => v >= 1 && v <= n)); save(s.id, Array.from({length:n}, (_,i) => bad.has(i+1) ? '0' : '1').join('')); });
+    row.append(el('td',null, x));
+    const sc = [...m].filter(c => c === '1').length, done = /[01]/.test(m); row.append(el('td',{class:'n'}, done ? `${sc}/${n}` : '—'));
+    [...m].forEach((c, i) => { const td = el('td',{class:'n qc ' + (c === '1' ? 'y' : c === '0' ? 'x' : ''), title: q.topics[i]}, c === '1' ? '✓' : c === '0' ? '✗' : '·');
+      td.addEventListener('click', () => { const a = [...(q.marks[s.id] || '-'.repeat(n))]; a[i] = a[i] === '-' ? '1' : a[i] === '1' ? '0' : '-'; save(s.id, a.join('')); }); row.append(td); });
+    tb.append(row);
+  }
+  g.append(el('div',{class:'tw'}, tb)); W.append(g);
+  const st = qtStats(q, kids.map(s => s.id));
+  const r = el('div',{class:'card'}); r.append(el('h2',null,`Где группа ${tState.group} отстаёт`));
+  const tt = el('table'); tt.append(el('tr',null, el('th',null,'Тема'), el('th',{class:'n'},'Вопросов'), el('th',{class:'n'},'Средний %'), el('th',null,''), el('th',null,'Не справились (<50%)')));
+  st.forEach(x => tt.append(el('tr',null, el('td',null,x.t), el('td',{class:'n'},x.n), el('td',{class:'n', style:`color:${x.p == null ? '' : pctC(x.p)};font-weight:600`}, x.p == null ? '—' : x.p + '%'), el('td',{style:'width:110px'}, x.p == null ? '' : el('div',{class:'bar'}, el('i',{style:`width:${x.p}%;background:${pctC(x.p)}`}))), el('td',{class:'small'}, x.bad.map(b => sById(b.id).name.split(' ')[0]).join(', ') || '—'))));
+  r.append(el('div',{class:'tw'}, tt));
+  const weakAll = st.filter(x => x.p != null && x.p < 50); if (weakAll.length) r.append(el('p',{class:'small'}, el('b',null,'Общий урок нужен по темам: '), weakAll.map(x => x.t).join('; ') + '.'));
+  r.append(el('div',{class:'hdr', style:'margin-top:8px'}, q.published ? el('span',{class:'pill p-ok'},'результаты по темам видны родителям') : el('span',{class:'pill p-warn'},'родители пока не видят'),
+    el('button',{class:'btn ' + (q.published ? 'sec' : ''), style:'margin-left:auto', onclick: async () => { if (await api('qtest_pub', {qid: q.id, pub: !q.published})) await reload(q.published ? 'Скрыто от родителей' : 'Родители увидят результаты по темам'); }}, q.published ? 'Скрыть от родителей' : 'Показать родителям')));
+  W.append(r); return W;
+}
+function shrink(file) {
+  return new Promise((res, rej) => { const img = new Image(); const url = URL.createObjectURL(file);
+    img.onload = () => { const k = Math.min(1, 1600 / Math.max(img.width, img.height)); const c = document.createElement('canvas'); c.width = Math.round(img.width*k); c.height = Math.round(img.height*k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); const d = c.toDataURL('image/jpeg', .85); res({src: d, mime:'image/jpeg', data: d.split(',')[1]}); };
+    img.onerror = rej; img.src = url; });
+}
+function uploadFlow(subs) {
+  const U = qState.upload; const c = el('div',{class:'card'}); c.append(el('h2',null,'Новый тест по фото'));
+  const ss = el('select',{class:'in', style:'width:auto', onchange: e => { U.subj = e.target.value; }}); subs.forEach(k => ss.append(el('option',{value:k, selected: k === U.subj ? '' : null}, SNAME[k])));
+  const ttl = inp({type:'text', value: U.title || `Айлық тест — ${MON(curMonth).toLowerCase()}`, style:'min-width:260px;width:auto'}); ttl.addEventListener('input', () => U.title = ttl.value);
+  c.append(el('div',{class:'hdr'}, ss, ttl, el('span',{class:'muted'}, `группа ${tState.group}`)));
+  const fi = el('input',{type:'file', accept:'image/*', multiple:''});
+  fi.addEventListener('change', async () => { U.photos = []; for (const f of [...fi.files].slice(0, 8)) { try { U.photos.push(await shrink(f)); } catch(e) { toast('Не удалось прочитать ' + f.name); } } render(); });
+  c.append(el('div',{class:'demo'}, '1. Сфотографируйте каждую страницу ЧИСТОГО теста — без имени и ответов ученика — и загрузите сюда (до 8 фото).'), fi);
+  if (U.photos.length) c.append(el('div',{class:'hdr', style:'margin:10px 0'}, U.photos.map(p => el('img',{src:p.src, style:'height:110px;border:1px solid var(--line);border-radius:8px'}))));
+  const manual = el('button',{class:'btn sec', onclick: () => { const n = +prompt('Сколько вопросов в тесте?', '20'); if (n >= 3 && n <= 80) { U.topics = Array(n).fill(''); U.step = 2; render(); } }}, 'Ввести темы вручную');
+  c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn dark', disabled: U.photos.length ? null : '', onclick: async () => {
+    U.step = 1; render();
+    const r = await api('ocr', {images: U.photos.map(p => ({mime:p.mime, data:p.data})), known: topicsFor(U.subj), subjName: SNAME[U.subj]});
+    if (r) { U.topics = r.topics; U.step = 2; } else U.step = 0; render();
+  }}, '2. Распознать вопросы (ИИ)'), manual));
+  if (U.step === 1) c.append(el('p',{class:'muted'},'⏳ ИИ читает фото, находит вопросы и подбирает тему к каждому… (до минуты)'));
+  if (U.step === 2) {
+    c.append(el('div',{class:'demo', style:'margin-top:12px'}, `3. Вопросов: ${U.topics.length}. Проверьте темы — если ИИ ошибся, исправьте. Одинаковые темы пишите одинаково — так считается итог по теме.`));
+    const cnt = el('input',{type:'number', min:3, max:80, value:U.topics.length, class:'sc'}); cnt.addEventListener('change', () => { const n = Math.max(3, Math.min(80, +cnt.value || 20)); U.topics = Array.from({length:n}, (_,i) => U.topics[i] ?? U.topics[U.topics.length-1] ?? ''); render(); });
+    c.append(el('div',{style:'margin:8px 0'}, 'Вопросов: ', cnt));
+    const dl = el('datalist',{id:'qtl'}); [...new Set([...topicsFor(U.subj), ...U.topics.filter(Boolean)])].forEach(o => dl.append(el('option',{value:o})));
+    const grid = el('div',{class:'qgrid'}); U.topics.forEach((tp, i) => { const x = inp({type:'text', list:'qtl', value: tp, style:'flex:1;min-width:0;margin:0'}); x.addEventListener('change', () => U.topics[i] = x.value.trim()); grid.append(el('div',{class:'hdr'}, el('b',{style:'width:26px'}, i+1), x)); });
+    c.append(dl, grid, el('div',{class:'hdr', style:'margin-top:12px'}, el('button',{class:'btn sec', onclick: () => { qState.upload = null; render(); }}, 'Отмена'), el('button',{class:'btn', style:'margin-left:auto', onclick: async () => {
+      if (U.topics.some(t => !t)) return toast('Заполните тему у каждого вопроса');
+      const r = await api('qtest_create', {subj: U.subj, title: `${SNAME[U.subj]} — ${U.title || 'айлық тест'}`, month: curMonth, group: tState.group, topics: U.topics});
+      if (r) { qState = {id: r.id, upload:null}; await reload('Тест создан — теперь отметьте ответы учеников'); }
+    }}, '4. Сохранить тест')));
+  }
+  return c;
+}
+
+// ================= АДМИН =================
+let aState = {tab:'control'};
+function adminView() {
+  const w = el('div',{class:'wrap'}); w.append(el('h1',null,'Администратор · Гагарина 93'));
+  const St = S.students || [];
+  const ms = MKEYS(); const m = ms.includes(curMonth) ? curMonth : ms[ms.length-1];
+  const fillN = m ? St.reduce((a,s) => a + (s.months[m] || []).filter(v => v != null).length, 0) : 0;
+  const mStart = curMonth + '-01';
+  const risk = riskList();
+  const noParent = St.filter(s => !(S.parents || []).some(p => p.sids.includes(s.id)));
+  const k = el('div',{class:'grid g4'});
+  [['Учеников', St.length, `${groups().length} групп`], [`Тест ${m ? MON(m).toLowerCase() : ''}`, St.length && m ? Math.round(fillN/(St.length*6)*100) + '%' : '—', `${fillN} из ${St.length*6} оценок`], ['Родители в системе', (S.parents||[]).length, `заходили: ${(S.parents||[]).filter(p=>p.last_login).length} · детей без родителя: ${noParent.length}`], ['Комментарии за месяц', S.comments.filter(c => c.date >= mStart).length, `без комментария: ${St.filter(s => !S.comments.some(c => c.student_id === s.id && c.date >= mStart)).length} детей`], ['В зоне риска', risk.length, 'упали на 100+ или ниже 600']].forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
+  w.append(k);
+  const tabs = el('div',{class:'tabs'});
+  const T = [['control','✅ Контроль тестов'],['work','📝 Журнал и тесты'],['topics','📉 Где отстаём'],['risk','🚨 Зона риска'],['parents','👨‍👩‍👧 Родители'],['staff','👩‍🏫 Сотрудники'],['students','👧 Ученики'],['settings','⚙️ Настройки']];
+  T.forEach(([kk,l]) => tabs.append(el('button',{class: aState.tab === kk ? 'on' : '', onclick: () => { aState.tab = kk; render(); }}, l)));
+  w.append(tabs);
+  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab}[aState.tab]();
+  w.append(V); return w;
+}
+function riskList() {
+  const ms = MKEYS().filter(isPub); const m = ms[ms.length-1], pv = ms[ms.length-2]; if (!m) return [];
+  return (S.students || []).filter(s => { const n = total(s.months[m]), o = pv ? total(s.months[pv]) : null; return (n != null && o != null && n - o <= -100) || (n != null && n < 600); }).map(s => ({s, n: total(s.months[m]), o: pv ? total(s.months[pv]) : null, m, pv}));
+}
+function controlTab() {
+  const c = el('div',{class:'card'}); const ms = MKEYS(); if (!ms.includes(curMonth)) ms.push(curMonth);
+  for (const m of ms.slice(-3).reverse()) {
+    const t = el('table'); t.append(el('tr',null, el('th',null,'Группа'), ...SUBJ.map(x => el('th',{class:'n'}, x[1]))));
+    let full = true;
+    for (const g of groups()) { const kids = S.students.filter(s => s.group === g);
+      t.append(el('tr',null, el('td',null,`${g} (${kids.length})`), ...SUBJ.map((x,i) => { const n = kids.filter(s => s.months[m] && s.months[m][i] != null).length; if (n < kids.length) full = false; return el('td',{class:'n'}, el('span',{class:'pill ' + (n === kids.length ? 'p-ok' : n === 0 ? 'p-bad' : 'p-warn')}, `${n}/${kids.length}`)); }))); }
+    const pub = isPub(m);
+    c.append(el('div',{class:'hdr', style:'margin:14px 0 6px'}, el('h2',{style:'margin:0'}, MON(m)), pub ? el('span',{class:'pill p-ok'},'опубликован родителям') : el('span',{class:'pill p-warn'},'черновик'),
+      el('button',{class:'btn ' + (pub ? 'sec' : ''), style:'margin-left:auto', onclick: async () => { if (!pub && !full && !confirm('Заполнено не всё. Детей с пустыми предметами родители увидят без итога. Всё равно опубликовать?')) return; if (await api('month_pub', {month: m, pub: !pub})) await reload(pub ? 'Снято с публикации' : 'Опубликовано — родители увидят результаты'); }}, pub ? 'Снять с публикации' : 'Опубликовать родителям')));
+    c.append(el('div',{class:'tw'}, t));
+  }
+  c.append(el('p',{class:'muted small'},'Красное — учитель ещё не вносил. Опубликованный месяц учителя изменить не могут — только администратор (каждое изменение сохраняется в истории).'));
+  return c;
+}
+function riskTab(risk) {
+  const c = el('div',{class:'card'}); c.append(el('h2',null,'Дети, которых надо спасать'), el('p',{class:'muted small'},'Критерий: месячный тест упал на 100+ баллов или итог ниже 600 из 1500. Родитель такого ребёнка — главный кандидат не продлить обучение. Задача: звонок куратора и встреча до конца месяца.'));
+  if (!risk.length) { c.append(el('p',{class:'muted'},'Таких детей нет 🎉')); return c; }
+  const mStart = curMonth + '-01';
+  const t = el('table'); t.append(el('tr',null, el('th',null,'Ученик'), el('th',null,'Группа'), el('th',{class:'n'},'Было'), el('th',{class:'n'},'Стало'), el('th',{class:'n'},'Δ'), el('th',null,'Комментарий в этом месяце'), el('th',null,'Номер родителя')));
+  risk.sort((a,b) => (a.n - (a.o ?? a.n)) - (b.n - (b.o ?? b.n))).forEach(({s, n, o}) => { const p = (S.parents || []).find(p => p.sids.includes(s.id));
+    t.append(el('tr',null, el('td',null,s.name), el('td',null,s.group), el('td',{class:'n'}, o ?? '—'), el('td',{class:'n'}, n), el('td',{class:'n'}, dSpan(o != null ? n - o : null)), el('td',null, S.comments.some(c => c.student_id === s.id && c.date >= mStart) ? el('span',{class:'pill p-ok'},'есть') : el('span',{class:'pill p-bad'},'нет')), el('td',null, p ? el('a',{href:'tel:+' + normPh(p.phone).replace(/^/,'7'), style:'color:var(--ink)'}, p.phone) : el('span',{class:'muted'},'нет в системе')))); });
+  c.append(el('div',{class:'tw'}, t)); return c;
+}
+function adminTopics() {
+  const W = el('div');
+  if (!S.qtests.length) { W.append(el('div',{class:'card muted'},'Пока нет тестов по вопросам.')); return W; }
+  W.append(el('div',{class:'card'}, el('h2',null,'Где центр отстаёт по темам'), el('p',{class:'muted small'},'Из тестов, где учителя отметили ответы по вопросам. «Пройдено на уроках» — сколько раз тему отметили в журнале. Пройдено, но освоено ниже 50% — вопрос к методике урока.')));
+  S.qtests.forEach(q => { const sids = Object.keys(q.marks).map(Number); if (!sids.length) return;
+    const c = el('div',{class:'card'}); c.append(el('h3',null, `${q.title} · ${sids.length} детей`));
+    const t = el('table'); t.append(el('tr',null, el('th',null,'Тема'), el('th',{class:'n'},'Средний %'), el('th',null,''), el('th',{class:'n'},'Не справились'), el('th',{class:'n'},'Пройдено на уроках'), el('th',null,'Вывод')));
+    qtStats(q, sids).forEach(x => { if (x.p == null) return; const nl = S.lessons.filter(l => l.subj === q.subj && l.topic === x.t).length;
+      const v = x.p >= 75 ? ['освоено','p-ok'] : x.p >= 50 ? ['закрепить','p-warn'] : nl ? ['пройдено, но не освоено','p-bad'] : ['не пройдено / забыто','p-bad'];
+      t.append(el('tr',null, el('td',null,x.t), el('td',{class:'n', style:`color:${pctC(x.p)};font-weight:600`}, x.p + '%'), el('td',{style:'width:110px'}, el('div',{class:'bar'}, el('i',{style:`width:${x.p}%;background:${pctC(x.p)}`}))), el('td',{class:'n'}, `${x.bad.length}/${x.per.length}`), el('td',{class:'n'}, nl || '—'), el('td',null, el('span',{class:'pill '+v[1]}, v[0])))); });
+    c.append(el('div',{class:'tw'}, t)); W.append(c); });
+  return W;
+}
+
+// ---------- аккаунты
+let pf = null;
+function showCreds(name, phone, pass, kids) {
+  const msg = kids != null
+    ? `Сәлеметсіз бе! Zerdeli кабинетіне кіру:\n${location.origin + BASE}\nНөмір: ${phone}\nУақытша құпиясөз: ${pass}\nАлғаш кіргенде өз құпиясөзіңізді қойыңыз. Мұнда ${kids} нәтижелері, мұғалімдердің пікірі және өтілген тақырыптар бар.\n\nЗдравствуйте! Вход в кабинет Zerdeli — по ссылке выше, номер ${phone}, временный пароль ${pass}. При первом входе придумайте свой пароль. Здесь результаты (${kids}), комментарии учителей и пройденные темы.`
+    : `Кабинет Zerdeli для сотрудников:\n${location.origin + BASE}\nНомер: ${phone}\nВременный пароль: ${pass}\nПри первом входе придумайте свой пароль.`;
+  const ov = el('div',{class:'ov'}); const box = el('div',{class:'card', style:'max-width:480px;width:100%'});
+  const ta = el('textarea',{class:'in', style:'min-height:170px'}); ta.value = msg;
+  box.append(el('h3',null,`Данные для входа: ${name}`), el('p',{class:'muted small'},'Временный пароль показывается только сейчас. Скопируйте сообщение и отправьте в WhatsApp.'), ta,
+    el('div',{class:'hdr', style:'margin-top:8px'}, el('button',{class:'btn', onclick: async () => { try { await navigator.clipboard.writeText(msg); toast('Скопировано'); } catch(e) { ta.select(); toast('Выделено — нажмите Ctrl+C'); } }}, '📋 Скопировать'),
+      el('a',{class:'btn sec', target:'_blank', rel:'noopener', href:'https://wa.me/7' + normPh(phone) + '?text=' + encodeURIComponent(msg)}, 'Открыть WhatsApp'), el('button',{class:'btn sec', style:'margin-left:auto', onclick: () => ov.remove()}, 'Готово')));
+  ov.append(box); document.body.append(ov);
+}
+function parentsTab() {
+  const W = el('div');
+  W.append(el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Родители и доступ'), el('button',{class:'btn', style:'margin-left:auto', onclick: () => { pf = {name:'', phone:'', sids:[]}; render(); }}, '＋ Добавить родителя')),
+    el('p',{class:'muted small', style:'margin:8px 0 0'},'Заведите родителя: имя, номер и его детей. Система выдаст временный пароль — отправьте его родителю. При первом входе родитель придумает свой. Родитель видит только отмеченных здесь детей.')));
+  if (pf) W.append(parentForm());
+  const P = S.parents || [];
+  const t = el('table'); t.append(el('tr',null, el('th',null,'Родитель'), el('th',null,'Номер'), el('th',null,'Дети'), el('th',null,'Пароль'), el('th',null,'Последний вход'), el('th',null,'')));
+  P.forEach(p => t.append(el('tr',null, el('td',null,p.name), el('td',{style:'white-space:nowrap'}, p.phone), el('td',null, p.sids.map(id => el('span',{class:'pill p-g', style:'margin:1px 3px 1px 0'}, (sById(id)||{}).name || 'архив'))),
+    el('td',null, p.temp ? el('span',{class:'pill p-warn'},'временный') : el('span',{class:'pill p-ok'},'свой')), el('td',{class:'small'}, p.last_login ? fmtD(p.last_login) : el('span',{class:'pill p-bad'},'не заходил')),
+    el('td',{style:'white-space:nowrap'}, el('button',{class:'btn sec sm', onclick: () => { pf = {id:p.id, name:p.name, phone:p.phone, sids:[...p.sids]}; render(); scrollTo({top:0}); }}, 'Изменить'), ' ',
+      el('button',{class:'btn sec sm', onclick: async () => { if (!confirm(`Выдать ${p.name} новый временный пароль? Старый перестанет работать.`)) return; const r = await api('account_reset', {id: p.id}); if (r) { await load(); showCreds(p.name, r.phone, r.pass, p.sids.map(id => (sById(id)||{name:''}).name.split(' ')[0]).join(', ')); } }}, 'Сбросить пароль'), ' ',
+      el('button',{class:'btn sec sm', onclick: async () => { if (confirm(`Удалить доступ ${p.name}?`) && await api('account_del', {id: p.id})) await reload('Доступ удалён'); }}, '×')))));
+  W.append(el('div',{class:'card'}, P.length ? el('div',{class:'tw'}, t) : el('p',{class:'muted'},'Родителей пока нет.')));
+  const none = (S.students || []).filter(s => !P.some(p => p.sids.includes(s.id)));
+  if (none.length) W.append(el('div',{class:'card'}, el('h3',null,`Дети без родителя в системе (${none.length})`), el('p',{class:'muted small'},'Их родители пока не видят результаты.'), ...none.map(s => el('button',{class:'btn sec', style:'margin:3px 6px 3px 0', onclick: () => { pf = {name:'', phone:'', sids:[s.id]}; render(); scrollTo({top:0}); }}, `＋ ${s.name}`))));
+  return W;
+}
+function parentForm() {
+  const c = el('div',{class:'card', style:'border-color:var(--lime)'}); c.append(el('h3',null, pf.id ? 'Изменить родителя' : 'Новый родитель'));
+  const nm = inp({type:'text', placeholder:'Имя родителя (напр. Айгерим, мама Адама)', value: pf.name, style:'flex:1;min-width:220px;margin:0'}); nm.addEventListener('input', () => pf.name = nm.value);
+  const ph = inp({type:'tel', placeholder:'+7 7__ ___ __ __', value: pf.phone, style:'width:190px;margin:0'}); ph.addEventListener('input', () => pf.phone = ph.value);
+  c.append(el('div',{class:'hdr', style:'margin-bottom:10px'}, nm, ph));
+  const q = inp({type:'text', placeholder:'Найти ребёнка'}); const list = el('div',{class:'cbgrid', style:'max-height:240px;overflow:auto'});
+  const fill = () => { list.replaceChildren(); (S.students || []).filter(s => s.name.toLowerCase().includes(q.value.toLowerCase())).forEach(s => { const cb = el('input',{type:'checkbox', checked: pf.sids.includes(s.id) ? '' : null}); cb.addEventListener('change', () => { pf.sids = cb.checked ? [...pf.sids, s.id] : pf.sids.filter(x => x !== s.id); }); list.append(el('label',null, cb, s.name, el('span',{class:'muted small'}, ' ' + s.group))); }); };
+  q.addEventListener('input', fill); fill();
+  c.append(el('div',{class:'small', style:'font-weight:600'},'Его дети:'), q, list);
+  c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn sec', onclick: () => { pf = null; render(); }}, 'Отмена'), el('button',{class:'btn', style:'margin-left:auto', onclick: async () => {
+    const r = await api('account_save', {id: pf.id, role:'parent', name: pf.name, phone: pf.phone, sids: pf.sids}); if (!r) return;
+    const saved = pf; pf = null; await load(); if (r.pass) showCreds(saved.name, r.phone, r.pass, saved.sids.map(id => sById(id).name.split(' ')[0]).join(', ')); else toast('Сохранено');
+  }}, pf.id ? 'Сохранить' : 'Создать и выдать пароль')));
+  return c;
+}
+let sf = null;
+function staffTab() {
+  const W = el('div');
+  W.append(el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Сотрудники'), el('button',{class:'btn', style:'margin-left:auto', onclick: () => { sf = {role:'teacher', name:'', phone:'', subj:[]}; render(); }}, '＋ Добавить сотрудника')),
+    el('p',{class:'muted small', style:'margin:8px 0 0'},'Учитель вносит баллы и темы только по своим предметам. Куратор видит все предметы. Администратор — всё, включая родителей и публикацию.')));
+  if (sf) {
+    const c = el('div',{class:'card', style:'border-color:var(--lime)'}); c.append(el('h3',null, sf.id ? 'Изменить сотрудника' : 'Новый сотрудник'));
+    const nm = inp({type:'text', placeholder:'Имя и фамилия', value: sf.name, style:'flex:1;min-width:200px;margin:0'}); nm.addEventListener('input', () => sf.name = nm.value);
+    const ph = inp({type:'tel', placeholder:'+7 7__ ___ __ __', value: sf.phone, style:'width:190px;margin:0'}); ph.addEventListener('input', () => sf.phone = ph.value);
+    const rl = el('select',{class:'in', style:'width:auto;margin:0', disabled: sf.id ? '' : null, onchange: e => { sf.role = e.target.value; render(); }}); [['teacher','Учитель'],['curator','Куратор'],['admin','Администратор']].forEach(([v,l]) => rl.append(el('option',{value:v, selected: v === sf.role ? '' : null}, l)));
+    c.append(el('div',{class:'hdr'}, nm, ph, rl));
+    if (sf.role === 'teacher') { const sb = el('div',{class:'cbgrid'}); SUBJ.forEach(([k,n]) => { const cb = el('input',{type:'checkbox', checked: sf.subj.includes(k) ? '' : null}); cb.addEventListener('change', () => sf.subj = cb.checked ? [...sf.subj, k] : sf.subj.filter(x => x !== k)); sb.append(el('label',null, cb, n)); }); c.append(el('div',{class:'small', style:'font-weight:600;margin-top:8px'},'Предметы:'), sb); }
+    c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn sec', onclick: () => { sf = null; render(); }}, 'Отмена'), el('button',{class:'btn', style:'margin-left:auto', onclick: async () => {
+      const r = await api('account_save', {id: sf.id, role: sf.role, name: sf.name, phone: sf.phone, subj: sf.subj}); if (!r) return; const sv = sf; sf = null; await load(); if (r.pass) showCreds(sv.name, r.phone, r.pass, null); else toast('Сохранено');
+    }}, sf.id ? 'Сохранить' : 'Создать и выдать пароль')));
+    W.append(c);
+  }
+  const t = el('table'); t.append(el('tr',null, el('th',null,'Имя'), el('th',null,'Роль'), el('th',null,'Предметы'), el('th',null,'Номер'), el('th',null,'Последний вход'), el('th',null,'')));
+  (S.staff || []).forEach(p => t.append(el('tr',null, el('td',null,p.name), el('td',null, ROLE[p.role]), el('td',{class:'small'}, p.role === 'teacher' ? (p.subj.map(k => SNAME[k]).join(', ') || el('span',{class:'pill p-bad'},'не назначены')) : 'все'), el('td',{style:'white-space:nowrap'}, p.phone), el('td',{class:'small'}, p.last_login ? fmtD(p.last_login) : '—'),
+    el('td',{style:'white-space:nowrap'}, p.id === S.me.id ? el('span',{class:'muted small'},'это вы') : [el('button',{class:'btn sec sm', onclick: () => { sf = {id:p.id, role:p.role, name:p.name, phone:p.phone, subj:[...p.subj]}; render(); scrollTo({top:0}); }}, 'Изменить'), ' ',
+      el('button',{class:'btn sec sm', onclick: async () => { if (!confirm(`Выдать ${p.name} новый временный пароль?`)) return; const r = await api('account_reset', {id: p.id}); if (r) { await load(); showCreds(p.name, r.phone, r.pass, null); } }}, 'Сбросить пароль'), ' ',
+      el('button',{class:'btn sec sm', onclick: async () => { if (confirm(`Удалить сотрудника ${p.name}?`) && await api('account_del', {id: p.id})) await reload('Удалено'); }}, '×')]))));
+  W.append(el('div',{class:'card'}, el('div',{class:'tw'}, t))); return W;
+}
+function studentsTab() {
+  const W = el('div'); const c = el('div',{class:'card'}); c.append(el('h2',null,'Ученики'));
+  const nm = inp({type:'text', placeholder:'Имя и фамилия ученика', style:'flex:1;min-width:220px;margin:0'});
+  const dl = el('datalist',{id:'gl'}); groups().forEach(g => dl.append(el('option',{value:g})));
+  const gr = inp({type:'text', list:'gl', placeholder:'Группа (напр. 6-1 утро)', style:'width:220px;margin:0'});
+  c.append(el('div',{class:'hdr'}, nm, gr, dl, el('button',{class:'btn', onclick: async () => { if (await api('student_save', {name: nm.value, group: gr.value})) await reload('Ученик добавлен'); }}, '＋ Добавить')));
+  W.append(c);
+  const t = el('table'); t.append(el('tr',null, el('th',null,'Ученик'), el('th',null,'Группа'), el('th',null,'Родители'), el('th',null,'')));
+  (S.students || []).forEach(s => { const g = inp({type:'text', list:'gl', value: s.group, style:'width:170px;margin:0;padding:4px 8px'});
+    g.addEventListener('change', async () => { if (await api('student_save', {id: s.id, name: s.name, group: g.value})) await reload('Группа изменена'); });
+    t.append(el('tr',null, el('td',null,s.name), el('td',null,g), el('td',{class:'small'}, (S.parents || []).filter(p => p.sids.includes(s.id)).map(p => p.name).join(', ') || el('span',{class:'pill p-bad'},'нет')),
+      el('td',null, el('button',{class:'btn sec sm', onclick: async () => { if (confirm(`Убрать ${s.name} в архив? Данные сохранятся, но ребёнок пропадёт из списков.`) && await api('student_archive', {id: s.id})) await reload('В архиве'); }}, 'В архив')))); });
+  W.append(el('div',{class:'card'}, el('div',{class:'tw'}, t))); return W;
+}
+function settingsTab() {
+  const W = el('div'); const st = S.settings || {};
+  const c = el('div',{class:'card'}); c.append(el('h2',null,'ИИ для распознавания тестов (Google Gemini)'),
+    el('p',{class:'muted small'}, 'Бесплатный ключ: зайдите на aistudio.google.com под аккаунтом центра → «Get API key» → «Create API key» → скопируйте и вставьте сюда. Ключ хранится на сервере и не виден учителям. В ИИ уходят только фото чистого теста — без имён детей.'),
+    el('p',null, st.geminiSet ? el('span',{class:'pill p-ok'},'ключ сохранён') : el('span',{class:'pill p-bad'},'ключ не задан — распознавание не работает')));
+  const k = inp({type:'password', placeholder: st.geminiSet ? 'Вставьте новый ключ, чтобы заменить' : 'Ключ Gemini API'});
+  const md = inp({type:'text', value: st.geminiModel || 'gemini-2.5-flash', placeholder:'Модель'});
+  c.append(k, el('div',{class:'small muted'},'Модель (менять только если Google переименует):'), md, el('button',{class:'btn', onclick: async () => { if (await api('settings', {geminiKey: k.value, geminiModel: md.value})) await reload('Сохранено'); }}, 'Сохранить'));
+  W.append(c);
+  const c2 = el('div',{class:'card'}); c2.append(el('h2',null,'Импорт данных'), el('p',{class:'muted small'},'Загрузка файла с учениками, месячными тестами и тестами по вопросам (формат Zerdeli JSON). Повторный импорт не создаёт дубликатов — ученики ищутся по имени.'));
+  const fi = el('input',{type:'file', accept:'.json,application/json'});
+  c2.append(fi, el('button',{class:'btn', style:'margin-top:8px', onclick: async () => {
+    const f = fi.files[0]; if (!f) return toast('Выберите файл');
+    let data; try { data = JSON.parse(await f.text()); } catch(e) { return toast('Файл не читается'); }
+    const r = await api('import', {data}); if (r) await reload(`Импортировано: учеников ${r.report.students}, оценок ${r.report.scores}, тестов ${r.report.qtests}`);
+  }}, 'Импортировать'));
+  W.append(c2); return W;
+}
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const o = document.querySelector('.ov'); if (o) o.remove(); } });
+load();
+})();

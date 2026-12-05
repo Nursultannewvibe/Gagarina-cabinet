@@ -1,0 +1,315 @@
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+
+export const SUBJ = ["math", "sandyq", "nat", "eng", "kaz", "rus"] as const;
+export const MAX: Record<string, number> = { math: 400, sandyq: 300, nat: 200, eng: 200, kaz: 200, rus: 200 };
+const STAFF = ["admin", "curator", "teacher"];
+
+type Acc = { id: string; role: string; name: string; phone: string; temp: number; subj: string; pass_hash: string; salt: string };
+export class HttpError extends Error { constructor(public status: number, msg: string) { super(msg); } }
+const fail = (status: number, msg: string): never => { throw new HttpError(status, msg); };
+
+export async function db(): Promise<D1Database> {
+  const { env } = await getCloudflareContext({ async: true });
+  return (env as unknown as { DB: D1Database }).DB;
+}
+
+// ---------- утилиты
+export const normPh = (p: unknown) => String(p ?? "").replace(/\D/g, "").replace(/^8/, "7").slice(-10);
+export const fmtPh = (n: string) => "+7 " + n.replace(/(\d{3})(\d{3})(\d{2})(\d{2})/, "$1 $2 $3 $4");
+const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+const rnd = (n: number) => { const a = new Uint8Array(n); crypto.getRandomValues(a); return a; };
+export const tmpPass = () => { const al = "abcdefghjkmnpqrstuvwxyz23456789"; return "Z" + [...rnd(6)].map(x => al[x % al.length]).join(""); };
+const nowIso = () => new Date().toISOString();
+const today = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10); // Алматы UTC+5
+
+async function hashPass(pass: string, saltHex: string) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveBits"]);
+  const salt = new Uint8Array(saltHex.match(/../g)!.map(h => parseInt(h, 16)));
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 60000 }, key, 256);
+  return hex(bits);
+}
+async function makeHash(pass: string) { const salt = hex(rnd(16)); return { salt, pass_hash: await hashPass(pass, salt) }; }
+function safeEq(a: string, b: string) { if (a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
+const goodPass = (p: string) => typeof p === "string" && p.length >= 6 && p.length <= 64 && /[a-zа-яё]/i.test(p) && /\d/.test(p);
+
+// ---------- сессии
+export const COOKIE = "zk_session";
+export async function sessionAcc(D: D1Database, token: string | undefined): Promise<Acc | null> {
+  if (!token) return null;
+  const r = await D.prepare("SELECT a.* FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token = ? AND s.expires > ?").bind(token, nowIso()).first<Acc>();
+  return r ?? null;
+}
+
+// ---------- состояние для клиента (строго по роли)
+export async function state(D: D1Database, me: Acc | null) {
+  const hasAdmin = !!(await D.prepare("SELECT 1 FROM accounts WHERE role='admin' LIMIT 1").first());
+  if (!me) return { me: null, needSetup: !hasAdmin };
+  const meOut = { id: me.id, role: me.role, name: me.name, phone: me.phone, temp: !!me.temp, subj: JSON.parse(me.subj || "[]") };
+  if (me.temp) return { me: meOut };
+  const months = (await D.prepare("SELECT month, published FROM months ORDER BY month").all()).results as { month: string; published: number }[];
+  const pub = new Set(months.filter(m => m.published).map(m => m.month));
+
+  if (me.role === "parent") {
+    const kids = (await D.prepare("SELECT s.id, s.name, s.grp, s.weak FROM students s JOIN parent_kids pk ON pk.student_id = s.id WHERE pk.parent_id = ? AND s.archived = 0").bind(me.id).all()).results as any[];
+    const ids = kids.map(k => k.id); const grps = [...new Set(kids.map(k => k.grp))];
+    const ph = (a: unknown[]) => a.map(() => "?").join(",") || "NULL";
+    const scores = ids.length ? (await D.prepare(`SELECT student_id, month, subj, val FROM scores WHERE student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
+    // среднее по группе — только агрегат, без чужих имён
+    const avg = grps.length ? (await D.prepare(`SELECT s.grp, t.month, AVG(t.total) AS a FROM (SELECT student_id, month, SUM(val) AS total, COUNT(val) AS n FROM scores GROUP BY student_id, month) t JOIN students s ON s.id = t.student_id WHERE s.grp IN (${ph(grps)}) AND t.n = 6 AND s.archived = 0 GROUP BY s.grp, t.month`).bind(...grps).all()).results as any[] : [];
+    const comments = ids.length ? (await D.prepare(`SELECT c.id, c.student_id, c.type, c.text, c.date, c.read, a.name AS author FROM comments c LEFT JOIN accounts a ON a.id = c.author_id WHERE c.vis = 'parent' AND c.student_id IN (${ph(ids)}) ORDER BY c.date DESC, c.id DESC`).bind(...ids).all()).results : [];
+    const lessons = grps.length ? (await D.prepare(`SELECT id, date, subj, grp, topic, hw FROM lessons WHERE vis = 1 AND grp IN (${ph(grps)}) ORDER BY date DESC LIMIT 200`).bind(...grps).all()).results as any[] : [];
+    const att = lessons.length && ids.length ? (await D.prepare(`SELECT lesson_id, student_id FROM lesson_att WHERE lesson_id IN (${ph(lessons)}) AND student_id IN (${ph(ids)})`).bind(...lessons.map(l => l.id), ...ids).all()).results as any[] : [];
+    const qt = ids.length ? (await D.prepare(`SELECT q.id, q.subj, q.title, q.month, q.topics, q.fix, m.student_id, m.marks FROM qtests q JOIN qmarks m ON m.qtest_id = q.id WHERE q.published = 1 AND m.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
+    return {
+      me: meOut, months,
+      kids: kids.map(k => ({ id: k.id, name: k.name, group: k.grp, weak: JSON.parse(k.weak),
+        months: Object.fromEntries([...pub].map(m => [m, SUBJ.map(sj => { const r = scores.find(x => x.student_id === k.id && x.month === m && x.subj === sj); return r ? r.val : null; })]).filter(([, v]) => (v as any[]).some(x => x != null))),
+        lessons: lessons.filter(l => l.grp === k.grp).map(l => ({ ...l, was: att.some(a => a.lesson_id === l.id && a.student_id === k.id) })),
+        qtests: qt.filter(q => q.student_id === k.id).map(q => ({ id: q.id, subj: q.subj, title: q.title, month: q.month, topics: JSON.parse(q.topics), fix: JSON.parse(q.fix), marks: q.marks })),
+        comments: (comments as any[]).filter(c => c.student_id === k.id) })),
+      groupAvg: avg.filter(a => pub.has(a.month)).map(a => ({ group: a.grp, month: a.month, avg: Math.round(a.a) })),
+    };
+  }
+
+  // сотрудники
+  const students = (await D.prepare("SELECT id, name, grp, weak FROM students WHERE archived = 0 ORDER BY grp, name").all()).results as any[];
+  const scores = (await D.prepare("SELECT student_id, month, subj, val FROM scores").all()).results as any[];
+  const comments = (await D.prepare("SELECT c.*, a.name AS author FROM comments c LEFT JOIN accounts a ON a.id = c.author_id ORDER BY c.date DESC, c.id DESC").all()).results;
+  const lessons = (await D.prepare("SELECT l.*, (SELECT json_group_array(student_id) FROM lesson_att WHERE lesson_id = l.id) AS sids FROM lessons l ORDER BY date DESC").all()).results as any[];
+  const qtests = (await D.prepare("SELECT * FROM qtests ORDER BY id").all()).results as any[];
+  const qm = (await D.prepare("SELECT * FROM qmarks").all()).results as any[];
+  const staff = (await D.prepare("SELECT id, role, name, subj, last_login, temp" + (me.role === "admin" ? ", phone" : "") + " FROM accounts WHERE role != 'parent' ORDER BY role, name").all()).results as any[];
+  const out: any = {
+    me: meOut, months,
+    students: students.map(s => ({ id: s.id, name: s.name, group: s.grp, weak: JSON.parse(s.weak),
+      months: Object.fromEntries(months.map(m => [m.month, SUBJ.map(sj => { const r = scores.find(x => x.student_id === s.id && x.month === m.month && x.subj === sj); return r ? r.val : null; })])) })),
+    comments, staff: staff.map(s => ({ ...s, subj: JSON.parse(s.subj) })),
+    lessons: lessons.map(l => ({ ...l, sids: JSON.parse(l.sids || "[]"), vis: !!l.vis })),
+    qtests: qtests.map(q => ({ ...q, topics: JSON.parse(q.topics), fix: JSON.parse(q.fix), published: !!q.published, marks: Object.fromEntries(qm.filter(m => m.qtest_id === q.id).map(m => [m.student_id, m.marks])) })),
+  };
+  if (me.role === "admin") {
+    const parents = (await D.prepare("SELECT a.id, a.name, a.phone, a.temp, a.last_login, (SELECT json_group_array(student_id) FROM parent_kids WHERE parent_id = a.id) AS sids FROM accounts a WHERE a.role = 'parent' ORDER BY a.name").all()).results as any[];
+    out.parents = parents.map(p => ({ ...p, sids: JSON.parse(p.sids || "[]") }));
+    const k = await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>();
+    const md = await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>();
+    out.settings = { geminiSet: !!k, geminiModel: md?.value || "gemini-2.5-flash" };
+  }
+  return out;
+}
+
+// ---------- действия
+const isStaff = (me: Acc | null) => !!me && STAFF.includes(me.role) && !me.temp;
+const need = (c: unknown, msg = "Нет доступа") => { if (!c) fail(403, msg); };
+const canSubj = (me: Acc, sj: string) => me.role === "admin" || me.role === "curator" || (JSON.parse(me.subj || "[]") as string[]).includes(sj);
+
+export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: string, maxAge: number) => void): Promise<any> {
+  const t = a?.action;
+  switch (t) {
+    case "setup": {
+      if (await D.prepare("SELECT 1 FROM accounts WHERE role='admin' LIMIT 1").first()) fail(403, "Администратор уже создан");
+      const n = normPh(a.phone); if (n.length !== 10) fail(400, "Номер: 10 цифр после +7");
+      if (!goodPass(a.pass)) fail(400, "Пароль: от 6 символов, буквы и цифры");
+      const h = await makeHash(a.pass);
+      await D.prepare("INSERT INTO accounts (id, role, name, phone, pass_hash, salt, temp) VALUES (?, 'admin', ?, ?, ?, ?, 0)").bind("a" + hex(rnd(6)), String(a.name || "Администратор").slice(0, 80), fmtPh(n), h.pass_hash, h.salt).run();
+      return { ok: true };
+    }
+    case "login": {
+      const n = normPh(a.phone); if (n.length !== 10) fail(400, "Введите номер полностью");
+      const f = await D.prepare("SELECT count, until FROM login_fails WHERE phone = ?").bind(n).first<{ count: number; until: string | null }>();
+      if (f?.until && f.until > nowIso()) fail(429, "Слишком много попыток. Попробуйте через 15 минут или обратитесь к администратору.");
+      const acc = await D.prepare("SELECT * FROM accounts WHERE phone = ?").bind(fmtPh(n)).first<Acc>();
+      const ok = acc ? safeEq(await hashPass(String(a.pass || ""), acc.salt), acc.pass_hash) : (await hashPass("x", "00"), false);
+      if (!ok) {
+        const c = (f?.count || 0) + 1;
+        await D.prepare("INSERT INTO login_fails (phone, count, until) VALUES (?, ?, ?) ON CONFLICT(phone) DO UPDATE SET count = excluded.count, until = excluded.until").bind(n, c >= 5 ? 0 : c, c >= 5 ? new Date(Date.now() + 15 * 60e3).toISOString() : null).run();
+        fail(401, c >= 3 && c < 5 ? `Неверный номер или пароль. Осталось попыток: ${5 - c}` : c >= 5 ? "Слишком много попыток. Вход заблокирован на 15 минут." : "Неверный номер или пароль");
+      }
+      await D.prepare("DELETE FROM login_fails WHERE phone = ?").bind(n).run();
+      const token = hex(rnd(32));
+      await D.batch([
+        D.prepare("INSERT INTO sessions (token, account_id, expires) VALUES (?, ?, ?)").bind(token, acc!.id, new Date(Date.now() + 30 * 864e5).toISOString()),
+        D.prepare("UPDATE accounts SET last_login = ? WHERE id = ?").bind(today(), acc!.id),
+        D.prepare("DELETE FROM sessions WHERE expires < ?").bind(nowIso()),
+      ]);
+      setCookie(token, 30 * 86400);
+      return { ok: true };
+    }
+    case "logout": { setCookie("", 0); return { ok: true }; }
+    case "change_password": {
+      need(me, "Войдите заново");
+      if (!me!.temp && !safeEq(await hashPass(String(a.old || ""), me!.salt), me!.pass_hash)) fail(400, "Текущий пароль неверный");
+      if (!goodPass(a.pass)) fail(400, "Нужно минимум 6 символов: и буквы, и цифры");
+      if (safeEq(await hashPass(a.pass, me!.salt), me!.pass_hash)) fail(400, "Новый пароль совпадает со старым");
+      const h = await makeHash(a.pass); const token = hex(rnd(32));
+      await D.batch([
+        D.prepare("UPDATE accounts SET pass_hash = ?, salt = ?, temp = 0 WHERE id = ?").bind(h.pass_hash, h.salt, me!.id),
+        D.prepare("DELETE FROM sessions WHERE account_id = ?").bind(me!.id),
+        D.prepare("INSERT INTO sessions (token, account_id, expires) VALUES (?, ?, ?)").bind(token, me!.id, new Date(Date.now() + 30 * 864e5).toISOString()),
+      ]);
+      setCookie(token, 30 * 86400);
+      return { ok: true };
+    }
+  }
+  if (!me || me.temp) fail(401, "Войдите заново");
+  const M = me!;
+
+  switch (t) {
+    case "comment_read": {
+      need(M.role === "parent");
+      need(await D.prepare("SELECT 1 FROM parent_kids WHERE parent_id = ? AND student_id = ?").bind(M.id, a.sid).first());
+      await D.prepare("UPDATE comments SET read = 1 WHERE student_id = ? AND vis = 'parent'").bind(a.sid).run();
+      return { ok: true };
+    }
+  }
+  need(isStaff(M));
+  switch (t) {
+    case "score_set": {
+      need(SUBJ.includes(a.subj) && /^\d{4}-\d{2}$/.test(a.month), "Неверные данные");
+      need(canSubj(M, a.subj), "Это не ваш предмет");
+      const p = await D.prepare("SELECT published FROM months WHERE month = ?").bind(a.month).first<{ published: number }>();
+      if (p?.published && M.role !== "admin") fail(403, "Месяц опубликован — исправления через администратора");
+      const v = a.val === null || a.val === "" ? null : Number(a.val);
+      if (v !== null && (!Number.isInteger(v) || v < 0 || v > MAX[a.subj])) fail(400, `Максимум по предмету — ${MAX[a.subj]}`);
+      const old = await D.prepare("SELECT val FROM scores WHERE student_id = ? AND month = ? AND subj = ?").bind(a.sid, a.month, a.subj).first<{ val: number | null }>();
+      await D.batch([
+        D.prepare("INSERT OR IGNORE INTO months (month, published) VALUES (?, 0)").bind(a.month),
+        D.prepare("INSERT INTO scores (student_id, month, subj, val, by_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT(student_id, month, subj) DO UPDATE SET val = excluded.val, by_id = excluded.by_id, at = datetime('now')").bind(a.sid, a.month, a.subj, v, M.id),
+        D.prepare("INSERT INTO score_log (student_id, month, subj, old_val, new_val, by_id) VALUES (?, ?, ?, ?, ?, ?)").bind(a.sid, a.month, a.subj, old?.val ?? null, v, M.id),
+      ]);
+      return { ok: true };
+    }
+    case "month_add": { need(/^\d{4}-\d{2}$/.test(a.month)); await D.prepare("INSERT OR IGNORE INTO months (month, published) VALUES (?, 0)").bind(a.month).run(); return { ok: true }; }
+    case "comment_add": {
+      need(String(a.text || "").trim().length >= 3, "Напишите комментарий");
+      need(["praise", "work", "hw", "beh"].includes(a.type) && ["parent", "internal"].includes(a.vis), "Неверные данные");
+      await D.prepare("INSERT INTO comments (student_id, author_id, type, text, vis, date) VALUES (?, ?, ?, ?, ?, ?)").bind(a.sid, M.id, a.type, String(a.text).trim().slice(0, 2000), a.vis, today()).run();
+      return { ok: true };
+    }
+    case "lesson_add": {
+      need(SUBJ.includes(a.subj) && canSubj(M, a.subj), "Это не ваш предмет");
+      need(String(a.topic || "").trim().length >= 2, "Впишите тему");
+      const r = await D.prepare("INSERT INTO lessons (date, subj, grp, topic, hw, vis, author_id) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(/^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : today(), a.subj, String(a.group), String(a.topic).trim().slice(0, 200), String(a.hw || "").slice(0, 500), a.vis ? 1 : 0, M.id).run();
+      const id = r.meta.last_row_id; const sids = (a.sids || []).map(Number).filter(Number.isInteger);
+      if (sids.length) await D.batch(sids.map((s: number) => D.prepare("INSERT OR IGNORE INTO lesson_att (lesson_id, student_id) VALUES (?, ?)").bind(id, s)));
+      return { ok: true };
+    }
+    case "lesson_del": { await D.prepare("DELETE FROM lessons WHERE id = ?" + (M.role === "admin" ? "" : " AND author_id = ?")).bind(...(M.role === "admin" ? [a.id] : [a.id, M.id])).run(); return { ok: true }; }
+    case "qtest_create": {
+      need(SUBJ.includes(a.subj) && canSubj(M, a.subj), "Это не ваш предмет");
+      const tp = (a.topics || []).map((x: unknown) => String(x).slice(0, 200)); need(tp.length >= 3 && tp.length <= 80, "От 3 до 80 вопросов");
+      const r = await D.prepare("INSERT INTO qtests (subj, title, month, grp, topics, published, author_id) VALUES (?, ?, ?, ?, ?, 0, ?)").bind(a.subj, String(a.title || "Тест").slice(0, 150), String(a.month || today().slice(0, 7)), a.group || null, JSON.stringify(tp), M.id).run();
+      return { ok: true, id: r.meta.last_row_id };
+    }
+    case "qmark_set": {
+      const q = await D.prepare("SELECT subj, topics FROM qtests WHERE id = ?").bind(a.qid).first<{ subj: string; topics: string }>(); need(q, "Тест не найден");
+      need(canSubj(M, q!.subj), "Это не ваш предмет");
+      const n = JSON.parse(q!.topics).length; need(typeof a.marks === "string" && a.marks.length === n && /^[01-]+$/.test(a.marks), "Неверные отметки");
+      await D.prepare("INSERT INTO qmarks (qtest_id, student_id, marks) VALUES (?, ?, ?) ON CONFLICT(qtest_id, student_id) DO UPDATE SET marks = excluded.marks").bind(a.qid, a.sid, a.marks).run();
+      return { ok: true };
+    }
+    case "qtest_pub": { await D.prepare("UPDATE qtests SET published = ? WHERE id = ?").bind(a.pub ? 1 : 0, a.qid).run(); return { ok: true }; }
+    case "ocr": return ocr(D, a);
+  }
+  need(M.role === "admin", "Только для администратора");
+  switch (t) {
+    case "month_pub": { await D.prepare("INSERT INTO months (month, published) VALUES (?, ?) ON CONFLICT(month) DO UPDATE SET published = excluded.published").bind(a.month, a.pub ? 1 : 0).run(); return { ok: true }; }
+    case "account_save": {
+      const role = a.role; need(["parent", "teacher", "curator", "admin"].includes(role), "Неверная роль");
+      const n = normPh(a.phone); if (n.length !== 10) fail(400, "Номер: 10 цифр после +7");
+      const name = String(a.name || "").trim(); if (name.length < 2) fail(400, "Впишите имя");
+      const dup = await D.prepare("SELECT id, name FROM accounts WHERE phone = ? AND id != ?").bind(fmtPh(n), a.id || "").first<{ name: string }>();
+      if (dup) fail(400, `Этот номер уже есть в системе: ${dup.name}`);
+      const subj = JSON.stringify((a.subj || []).filter((x: string) => (SUBJ as readonly string[]).includes(x)));
+      let pass: string | null = null; let id = a.id;
+      if (id) {
+        const cur = await D.prepare("SELECT role FROM accounts WHERE id = ?").bind(id).first<{ role: string }>(); need(cur, "Не найдено");
+        await D.prepare("UPDATE accounts SET name = ?, phone = ?, subj = ? WHERE id = ?").bind(name, fmtPh(n), subj, id).run();
+      } else {
+        pass = tmpPass(); const h = await makeHash(pass); id = (role === "parent" ? "p" : "s") + hex(rnd(6));
+        await D.prepare("INSERT INTO accounts (id, role, name, phone, pass_hash, salt, temp, subj) VALUES (?, ?, ?, ?, ?, ?, 1, ?)").bind(id, role, name, fmtPh(n), h.pass_hash, h.salt, subj).run();
+      }
+      if (role === "parent") {
+        const sids = (a.sids || []).map(Number).filter(Number.isInteger); need(sids.length, "Отметьте хотя бы одного ребёнка");
+        await D.batch([D.prepare("DELETE FROM parent_kids WHERE parent_id = ?").bind(id), ...sids.map((s: number) => D.prepare("INSERT OR IGNORE INTO parent_kids (parent_id, student_id) VALUES (?, ?)").bind(id, s))]);
+      }
+      return { ok: true, id, pass, phone: fmtPh(n) };
+    }
+    case "account_reset": {
+      const acc = await D.prepare("SELECT id, phone FROM accounts WHERE id = ?").bind(a.id).first<{ id: string; phone: string }>(); need(acc, "Не найдено");
+      if (a.id === M.id) fail(400, "Свой пароль меняйте через «🔑 Пароль»");
+      const pass = tmpPass(); const h = await makeHash(pass);
+      await D.batch([D.prepare("UPDATE accounts SET pass_hash = ?, salt = ?, temp = 1 WHERE id = ?").bind(h.pass_hash, h.salt, a.id), D.prepare("DELETE FROM sessions WHERE account_id = ?").bind(a.id)]);
+      return { ok: true, pass, phone: acc!.phone };
+    }
+    case "account_del": {
+      if (a.id === M.id) fail(400, "Нельзя удалить себя");
+      await D.batch([D.prepare("DELETE FROM sessions WHERE account_id = ?").bind(a.id), D.prepare("DELETE FROM parent_kids WHERE parent_id = ?").bind(a.id), D.prepare("DELETE FROM accounts WHERE id = ?").bind(a.id)]);
+      return { ok: true };
+    }
+    case "student_save": {
+      const name = String(a.name || "").trim(), grp = String(a.group || "").trim(); need(name.length >= 2 && grp.length >= 1, "Имя и группа обязательны");
+      if (a.id) await D.prepare("UPDATE students SET name = ?, grp = ? WHERE id = ?").bind(name, grp, a.id).run();
+      else await D.prepare("INSERT INTO students (name, grp) VALUES (?, ?)").bind(name, grp).run();
+      return { ok: true };
+    }
+    case "student_archive": { await D.prepare("UPDATE students SET archived = 1 WHERE id = ?").bind(a.id).run(); return { ok: true }; }
+    case "settings": {
+      if (typeof a.geminiKey === "string" && a.geminiKey.trim()) await D.prepare("INSERT INTO settings (key, value) VALUES ('gemini_key', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(a.geminiKey.trim()).run();
+      if (typeof a.geminiModel === "string" && /^[a-z0-9.\-]+$/.test(a.geminiModel)) await D.prepare("INSERT INTO settings (key, value) VALUES ('gemini_model', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(a.geminiModel).run();
+      return { ok: true };
+    }
+    case "import": return importData(D, a.data);
+  }
+  fail(400, "Неизвестное действие");
+}
+
+// ---------- импорт (учеников, месячных тестов, тестов по вопросам) — идемпотентно по имени ученика
+async function importData(D: D1Database, data: any) {
+  need(data && Array.isArray(data.students), "Неверный файл");
+  const rep = { students: 0, scores: 0, qtests: 0 };
+  for (const s of data.students) {
+    let row = await D.prepare("SELECT id FROM students WHERE name = ?").bind(s.name).first<{ id: number }>();
+    if (!row) { const r = await D.prepare("INSERT INTO students (name, grp, weak) VALUES (?, ?, ?)").bind(s.name, s.group, JSON.stringify(s.weak || [])).run(); row = { id: r.meta.last_row_id as number }; rep.students++; }
+    else await D.prepare("UPDATE students SET grp = ?, weak = ? WHERE id = ?").bind(s.group, JSON.stringify(s.weak || []), row.id).run();
+    s._id = row.id;
+    const st: D1PreparedStatement[] = [];
+    for (const [m, arr] of Object.entries(s.months || {})) {
+      st.push(D.prepare("INSERT OR IGNORE INTO months (month, published) VALUES (?, ?)").bind(m, data.published?.includes(m) ? 1 : 0));
+      (arr as (number | null)[]).forEach((v, i) => { if (v != null) { st.push(D.prepare("INSERT INTO scores (student_id, month, subj, val, by_id) VALUES (?, ?, ?, ?, 'import') ON CONFLICT(student_id, month, subj) DO UPDATE SET val = excluded.val").bind(row!.id, m, SUBJ[i], v)); rep.scores++; } });
+    }
+    if (st.length) await D.batch(st);
+  }
+  for (const q of data.qtests || []) {
+    if (await D.prepare("SELECT 1 FROM qtests WHERE title = ?").bind(q.title).first()) continue;
+    const r = await D.prepare("INSERT INTO qtests (subj, title, month, grp, topics, fix, published) VALUES (?, ?, ?, NULL, ?, ?, 1)").bind(q.subj, q.title, q.month, JSON.stringify(q.topics), JSON.stringify(q.fix || {})).run();
+    const qid = r.meta.last_row_id;
+    const st = Object.entries(q.marks || {}).map(([name, marks]) => { const s = data.students.find((x: any) => x.name === name); return s ? D.prepare("INSERT OR REPLACE INTO qmarks (qtest_id, student_id, marks) VALUES (?, ?, ?)").bind(qid, s._id, marks) : null; }).filter(Boolean) as D1PreparedStatement[];
+    if (st.length) await D.batch(st);
+    rep.qtests++;
+  }
+  return { ok: true, report: rep };
+}
+
+// ---------- распознавание теста по фото (Gemini)
+async function ocr(D: D1Database, a: any) {
+  const key = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>())?.value;
+  if (!key) fail(400, "ИИ не подключён: администратор должен вставить ключ Gemini в «Настройках».");
+  const model = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>())?.value || "gemini-2.5-flash";
+  const imgs = (a.images || []).slice(0, 8) as { mime: string; data: string }[];
+  need(imgs.length, "Загрузите фото теста");
+  const known = (a.known || []).slice(0, 120).map((x: unknown) => String(x).slice(0, 150));
+  const prompt = `Это фото страниц школьного теста (предмет: ${a.subjName || ""}). Найди все вопросы по порядку номеров.
+Для каждого вопроса определи тему из школьной программы. Если подходит тема из списка — верни её ТОЧНО как в списке. Если не подходит ни одна — придумай короткое название темы (2–6 слов) на языке теста.
+Список известных тем:
+${known.map((k: string) => "- " + k).join("\n")}
+Ответ строго JSON без пояснений: {"questions":[{"n":1,"topic":"..."}]}`;
+  const body = { contents: [{ parts: [...imgs.map(i => ({ inline_data: { mime_type: i.mime, data: i.data } })), { text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0 } };
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key! }, body: JSON.stringify(body) });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok) fail(502, "ИИ не ответил: " + (j?.error?.message || r.status));
+  const txt = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
+  let parsed: any; try { parsed = JSON.parse(txt.replace(/^```json|```$/g, "")); } catch { fail(502, "ИИ вернул непонятный ответ, попробуйте фото чётче"); }
+  const qs = (parsed.questions || []).sort((x: any, y: any) => x.n - y.n).map((q: any) => String(q.topic || "").slice(0, 150));
+  need(qs.length, "ИИ не нашёл вопросов на фото");
+  return { ok: true, topics: qs };
+}

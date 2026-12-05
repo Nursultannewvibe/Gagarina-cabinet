@@ -1,0 +1,72 @@
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY,
+  role TEXT NOT NULL CHECK (role IN ('admin','curator','teacher','parent')),
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL UNIQUE,
+  pass_hash TEXT NOT NULL,
+  salt TEXT NOT NULL,
+  temp INTEGER NOT NULL DEFAULT 1,
+  subj TEXT NOT NULL DEFAULT '[]',
+  last_login TEXT,
+  created TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS students (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  grp TEXT NOT NULL,
+  weak TEXT NOT NULL DEFAULT '[]',
+  archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS parent_kids (
+  parent_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  PRIMARY KEY (parent_id, student_id)
+);
+CREATE TABLE IF NOT EXISTS months (month TEXT PRIMARY KEY, published INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS scores (
+  student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  month TEXT NOT NULL,
+  subj TEXT NOT NULL,
+  val INTEGER,
+  by_id TEXT,
+  at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (student_id, month, subj)
+);
+CREATE TABLE IF NOT EXISTS score_log (id INTEGER PRIMARY KEY AUTOINCREMENT, student_id INTEGER, month TEXT, subj TEXT, old_val INTEGER, new_val INTEGER, by_id TEXT, at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  author_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  text TEXT NOT NULL,
+  vis TEXT NOT NULL CHECK (vis IN ('parent','internal')),
+  date TEXT NOT NULL,
+  read INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS lessons (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT NOT NULL, subj TEXT NOT NULL, grp TEXT NOT NULL, topic TEXT NOT NULL,
+  hw TEXT NOT NULL DEFAULT '', vis INTEGER NOT NULL DEFAULT 1, author_id TEXT
+);
+CREATE TABLE IF NOT EXISTS lesson_att (
+  lesson_id INTEGER NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
+  student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  PRIMARY KEY (lesson_id, student_id)
+);
+CREATE TABLE IF NOT EXISTS qtests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  subj TEXT NOT NULL, title TEXT NOT NULL, month TEXT NOT NULL, grp TEXT,
+  topics TEXT NOT NULL, fix TEXT NOT NULL DEFAULT '{}', published INTEGER NOT NULL DEFAULT 0, author_id TEXT
+);
+CREATE TABLE IF NOT EXISTS qmarks (
+  qtest_id INTEGER NOT NULL REFERENCES qtests(id) ON DELETE CASCADE,
+  student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  marks TEXT NOT NULL,
+  PRIMARY KEY (qtest_id, student_id)
+);
+CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS login_fails (phone TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0, until TEXT);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_scores_month ON scores(month);
+CREATE INDEX IF NOT EXISTS idx_comments_student ON comments(student_id);
+CREATE INDEX IF NOT EXISTS idx_lessons_grp ON lessons(grp);
