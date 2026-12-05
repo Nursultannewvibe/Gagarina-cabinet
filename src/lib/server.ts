@@ -15,6 +15,8 @@ export const PERMS: [string, string][] = [
   ["students_manage", "Ученики: добавлять, менять группу, архив"],
   ["staff_manage", "Сотрудники: добавлять и выдавать роли (не выше своих прав)"],
   ["settings_manage", "Настройки: ключ ИИ, импорт данных"],
+  ["students_view", "Видеть карточки учеников (дашборд, предметы, темы)"],
+  ["ai_hints", "Разбор ИИ по ученику (подсказки учителю и текст родителю)"],
 ];
 const PERM_IDS = PERMS.map(p => p[0]);
 
@@ -107,6 +109,9 @@ export async function state(D: D1Database, me: Acc | null) {
     lessons: lessons.map(l => ({ ...l, sids: JSON.parse(l.sids || "[]"), vis: !!l.vis })),
     qtests: qtests.map(q => ({ ...q, topics: JSON.parse(q.topics), fix: JSON.parse(q.fix), published: !!q.published, marks: Object.fromEntries(qm.filter(m => m.qtest_id === q.id).map(m => [m.student_id, m.marks])) })),
   };
+  if (can(me, "students_view")) {
+    out.topicScores = (await D.prepare("SELECT student_id, subj, month, source, topic, pct, n, ok FROM topic_scores").all()).results;
+  }
   if (can(me, "staff_manage") || me.owner) {
     out.roles = ((await D.prepare("SELECT id, name, perms, sort, (SELECT COUNT(*) FROM accounts WHERE role_id = roles.id) AS used FROM roles ORDER BY sort, name").all()).results as any[]).map(r => ({ ...r, perms: JSON.parse(r.perms) }));
     out.permList = PERMS;
@@ -213,6 +218,7 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       await D.prepare("INSERT INTO comments (student_id, author_id, type, text, vis, date) VALUES (?, ?, ?, ?, ?, ?)").bind(a.sid, M.id, a.type, String(a.text).trim().slice(0, 2000), a.vis, today()).run();
       return { ok: true };
     }
+    case "ai_review": return aiReview(D, M, a);
     case "lesson_add": {
       need(can(M, "lessons_write"), "Нет права отмечать темы");
       need(SUBJ.includes(a.subj) && canSubj(M, a.subj), "Это не ваш предмет");
@@ -376,4 +382,86 @@ ${known.map((k: string) => "- " + k).join("\n")}
   const qs = (parsed.questions || []).sort((x: any, y: any) => x.n - y.n).map((q: any) => String(q.topic || "").slice(0, 150));
   need(qs.length, "ИИ не нашёл вопросов на фото");
   return { ok: true, topics: qs };
+}
+
+// ---------- разбор ИИ по ученику и предмету
+// В Gemini уходят только обезличенные цифры и названия тем: без имени, группы, телефона и комментариев.
+const AI_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    summary: { type: "STRING" },
+    priorities: { type: "ARRAY", items: { type: "OBJECT", properties: { topic: { type: "STRING" }, why: { type: "STRING" }, plan_2weeks: { type: "STRING" }, home_10min: { type: "STRING" } }, required: ["topic", "why", "plan_2weeks", "home_10min"] } },
+    teacher_note: { type: "STRING" },
+    parent_message_ru: { type: "STRING" },
+    parent_message_kz: { type: "STRING" },
+  },
+  required: ["summary", "priorities", "teacher_note", "parent_message_ru", "parent_message_kz"],
+};
+const SUBJ_RU: Record<string, string> = { math: "Математика", sandyq: "Сандық сипаттама (логика)", nat: "Жаратылыстану (естествознание)", eng: "Английский язык", kaz: "Казахский язык", rus: "Русский язык" };
+const num = (v: unknown, lo = 0, hi = 1500) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : null; };
+const str = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u001f]/g, " ").slice(0, n);
+async function sha(t: string) { const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join(""); }
+async function aiReview(D: D1Database, M: Acc, a: any) {
+  need(can(M, "ai_hints"), "Нет права на разбор ИИ");
+  need((SUBJ as readonly string[]).includes(a.subj), "Неверный предмет");
+  need(canSubj(M, a.subj), "Разбор ИИ доступен только по вашим предметам");
+  const st = await D.prepare("SELECT id FROM students WHERE id = ? AND archived = 0").bind(a.sid).first(); need(st, "Ученик не найден");
+  const max = MAX[a.subj];
+  // собираем вход только из разрешённых полей
+  const inp = {
+    subject: SUBJ_RU[a.subj], level: "6 класс, подготовка к поступлению в НИШ (Назарбаев Интеллектуальные школы)", max_score: max,
+    months: (Array.isArray(a.months) ? a.months : []).slice(-6).map((m: any) => ({ month: str(m.month, 7), score: num(m.v, 0, max), group_avg: num(m.g, 0, max) })),
+    test: str(a.test, 120),
+    topics: (Array.isArray(a.topics) ? a.topics : []).slice(0, 40).map((t: any) => ({ topic: str(t.t, 150), pct: num(t.p, 0, 100), correct: num(t.ok, 0, 100), questions: num(t.all, 0, 100), wrong_questions: (Array.isArray(t.wrong) ? t.wrong : []).slice(0, 40).map((x: unknown) => num(x, 0, 200)), group_pct: num(t.g, 0, 100) })),
+    methods: Object.fromEntries(Object.entries(a.lib || {}).slice(0, 40).map(([k, v]: any) => [str(k, 150), (Array.isArray(v) ? v : []).slice(0, 3).map((x: unknown) => str(x, 400))])),
+  };
+  need(inp.topics.length, "По этому предмету ещё нет тем — разбор ИИ появится после теста по вопросам");
+  const hash = await sha(JSON.stringify(inp));
+  if (!a.refresh) {
+    const c = await D.prepare("SELECT json, created FROM ai_notes WHERE student_id = ? AND subj = ? AND input_hash = ? ORDER BY id DESC LIMIT 1").bind(a.sid, a.subj, hash).first<{ json: string; created: string }>();
+    if (c) return { ok: true, cached: true, created: c.created, review: JSON.parse(c.json) };
+  }
+  const key = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>())?.value;
+  if (!key) fail(400, "ИИ не подключён: администратор вставляет ключ Gemini в «Настройках».");
+  const model = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>())?.value || "gemini-2.5-flash";
+  const prompt = `Ты — опытный методист образовательного центра в Алматы, готовишь детей 6 класса к поступлению в НИШ.
+Ниже — обезличенные результаты одного ученика по предмету «${inp.subject}»: баллы по месяцам (и среднее группы), проценты по темам последнего теста (и средний процент группы по теме), номера вопросов с ошибками, а также методики центра по темам (methods: почему важно, что делаем, дома за 10 минут).
+
+Задача: дать учителю короткий практичный разбор и подготовить сообщение родителю.
+Правила:
+1. Опирайся только на эти данные. В priorities.topic пиши название темы ТОЧНО как в списке topics — не придумывай новых тем.
+2. priorities — до 3 тем, от самой важной. Важнее та тема, где процент низкий, особенно если группа справилась лучше (личный пробел), и та, на которую опираются другие темы предмета.
+3. plan_2weeks — конкретные действия учителя на ближайшие 2 недели (что разобрать, сколько заданий, как проверить). home_10min — одно конкретное упражнение для дома на 10 минут. Используй methods как основу, можно уточнять.
+4. teacher_note — 1–2 предложения: на что учителю обратить внимание (например, проблема у всей группы или только у ребёнка).
+5. parent_message_ru — 3–5 предложений для родителя: спокойно и конкретно, без запугивания и без процентов группы. Начни с одной сильной стороны ребёнка по этому предмету (тема с высоким процентом или рост балла), затем 1–2 темы, над которыми работаем, и что можно сделать дома. Не называй ребёнка по имени — пиши «ваш ребёнок».
+6. parent_message_kz — то же самое для родителя на казахском: живой разговорный язык, короткие фразы, не дословный перевод с русского, без книжных оборотов. «Балаңыз» вместо имени.
+7. summary — 2–3 предложения для учителя: общая картина по предмету.
+
+Данные (JSON):
+${JSON.stringify(inp)}`;
+  let parsed: any = null, err = "";
+  for (let i = 0; i < 2 && !parsed; i++) {
+    let txt = "";
+    if (key === "MOCK") {
+      // тестовый режим без запроса к Google: отдаём предсказуемый ответ (включая выдуманную тему, которую сервер должен отбросить)
+      txt = JSON.stringify({ summary: "Тестовый разбор.", priorities: [{ topic: inp.topics[0].topic, why: "w", plan_2weeks: "p", home_10min: "h" }, { topic: "Выдуманная тема", why: "w", plan_2weeks: "p", home_10min: "h" }], teacher_note: "t", parent_message_ru: "Ваш ребёнок молодец.", parent_message_kz: "Балаңыз жақсы." });
+      (globalThis as any).__lastAiPrompt = prompt;
+    } else {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key! }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", responseSchema: AI_SCHEMA, temperature: 0.3 } }) });
+      if (r.status === 429) fail(429, "Лимит ИИ на сегодня исчерпан, попробуйте позже.");
+      const j: any = await r.json().catch(() => ({}));
+      if (!r.ok) { console.log("ai_review error", r.status); fail(502, "ИИ не ответил (" + r.status + "). Попробуйте позже."); }
+      txt = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
+    }
+    try { parsed = JSON.parse(txt.replace(/^\s*```json|```\s*$/g, "")); } catch { err = "bad json"; parsed = null; }
+  }
+  if (!parsed) fail(502, "ИИ вернул непонятный ответ. Нажмите «Обновить разбор» ещё раз.");
+  const allowed = new Set(inp.topics.map((t: any) => t.topic));
+  const review = {
+    summary: str(parsed.summary, 800),
+    priorities: (Array.isArray(parsed.priorities) ? parsed.priorities : []).filter((p: any) => allowed.has(String(p.topic))).slice(0, 3).map((p: any) => ({ topic: str(p.topic, 150), why: str(p.why, 600), plan_2weeks: str(p.plan_2weeks, 800), home_10min: str(p.home_10min, 500) })),
+    teacher_note: str(parsed.teacher_note, 600), parent_message_ru: str(parsed.parent_message_ru, 1500), parent_message_kz: str(parsed.parent_message_kz, 1500),
+  };
+  await D.prepare("INSERT INTO ai_notes (student_id, subj, month, input_hash, json, by_id) VALUES (?, ?, ?, ?, ?, ?)").bind(a.sid, a.subj, inp.months.length ? inp.months[inp.months.length - 1].month : null, hash, JSON.stringify(review), M.id).run();
+  return { ok: true, cached: false, review, debugPrompt: key === "MOCK" ? prompt : undefined };
 }
