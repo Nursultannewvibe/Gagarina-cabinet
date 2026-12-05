@@ -123,7 +123,7 @@ export async function state(D: D1Database, me: Acc | null) {
   if (can(me, "settings_manage")) {
     const k = await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>();
     const md = await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>();
-    out.settings = { geminiSet: !!k, geminiModel: md?.value || "gemini-2.5-flash" };
+    out.settings = { geminiSet: !!k, geminiModel: md?.value || "gemini-3.5-flash" };
   }
   return out;
 }
@@ -364,7 +364,7 @@ async function importData(D: D1Database, data: any) {
 async function ocr(D: D1Database, a: any) {
   const key = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>())?.value;
   if (!key) fail(400, "ИИ не подключён: администратор должен вставить ключ Gemini в «Настройках».");
-  const model = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>())?.value || "gemini-2.5-flash";
+  const model = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>())?.value || "gemini-3.5-flash";
   const imgs = (a.images || []).slice(0, 8) as { mime: string; data: string }[];
   need(imgs.length, "Загрузите фото теста");
   const known = (a.known || []).slice(0, 120).map((x: unknown) => String(x).slice(0, 150));
@@ -423,7 +423,7 @@ async function aiReview(D: D1Database, M: Acc, a: any) {
   }
   const key = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>())?.value;
   if (!key) fail(400, "ИИ не подключён: администратор вставляет ключ Gemini в «Настройках».");
-  const model = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>())?.value || "gemini-2.5-flash";
+  const model = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>())?.value || "gemini-3.5-flash";
   const prompt = `Ты — опытный методист образовательного центра в Алматы, готовишь детей 6 класса к поступлению в НИШ.
 Ниже — обезличенные результаты одного ученика по предмету «${inp.subject}»: баллы по месяцам (и среднее группы), проценты по темам последнего теста (и средний процент группы по теме), номера вопросов с ошибками, а также методики центра по темам (methods: почему важно, что делаем, дома за 10 минут).
 

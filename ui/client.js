@@ -678,7 +678,7 @@ function settingsTab() {
     el('p',{class:'muted small'}, 'Бесплатный ключ: зайдите на aistudio.google.com под аккаунтом центра → «Get API key» → «Create API key» → скопируйте и вставьте сюда. Ключ хранится на сервере и не виден учителям. В ИИ уходят только фото чистого теста — без имён детей.'),
     el('p',null, st.geminiSet ? el('span',{class:'pill p-ok'},'ключ сохранён') : el('span',{class:'pill p-bad'},'ключ не задан — распознавание не работает')));
   const k = inp({type:'password', placeholder: st.geminiSet ? 'Вставьте новый ключ, чтобы заменить' : 'Ключ Gemini API'});
-  const md = inp({type:'text', value: st.geminiModel || 'gemini-2.5-flash', placeholder:'Модель'});
+  const md = inp({type:'text', value: st.geminiModel || 'gemini-3.5-flash', placeholder:'Модель'});
   c.append(k, el('div',{class:'small muted'},'Модель (менять только если Google переименует):'), md, el('button',{class:'btn', onclick: async () => { if (await api('settings', {geminiKey: k.value, geminiModel: md.value})) await reload('Сохранено'); }}, 'Сохранить'));
   W.append(c);
   const c2 = el('div',{class:'card'}); c2.append(el('h2',null,'Импорт данных'), el('p',{class:'muted small'},'Загрузка файла с учениками, месячными тестами и тестами по вопросам (формат Zerdeli JSON). Повторный импорт не создаёт дубликатов — ученики ищутся по имени.'));
