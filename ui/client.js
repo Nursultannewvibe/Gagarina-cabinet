@@ -81,11 +81,12 @@ function render() {
   who.append(el('span',{class:'nm'}, `${S.me.name} · ${S.me.roleName}  `), el('button',{onclick: () => { showPass = true; render(); }}, '🔑 Пароль'), ' ', el('button',{onclick: async () => { DEMO = null; await api('logout',{}); showPass = false; await load(); }}, 'Выйти'));
   if (S.me.temp || showPass) { A.append(passView(S.me.temp)); return; }
   if (!DEMO && S.me.needOnboarding) { startDemo(); return; }
-  if (!DEMO && S.me.role !== 'parent') who.prepend(el('button',{onclick: () => { if (confirm('Открыть обучение на демо-данных? Ваши настоящие данные не изменятся.')) startDemo(); }}, '🎓 Обучение'), ' ');
+  if (!DEMO && S.me.role !== 'parent') who.prepend(el('button',{onclick: () => { if (confirm('Открыть обучение на демо-данных? Ваши настоящие данные не изменятся.')) startDemo(); }}, '🎓', el('span',{class:'bl'},' Обучение')), ' ');
   if (S.me.role === 'parent') A.append(parentHome());
   else if (S.me.owner || ADMIN_PERMS.some(can)) A.append(adminView());
   else A.append(teacherView());
   if (DEMO) { A.append(demoPanel()); setTimeout(demoHighlight, 0); }
+  setTimeout(() => document.querySelectorAll('.tabs').forEach(t => { const b = t.querySelector('.on'); if (b && t.scrollWidth > t.clientWidth) t.scrollLeft = b.offsetLeft - t.clientWidth / 2 + b.offsetWidth / 2; }), 0);
 }
 
 // ================= ПЕРВЫЙ ЗАПУСК / ВХОД / ПАРОЛЬ =================
@@ -528,10 +529,10 @@ function adminView() {
   const risk = riskList();
   const noParent = St.filter(s => !(S.parents || []).some(p => p.sids.includes(s.id)));
   const k = el('div',{class:'grid g4'});
-  [['Учеников', St.length, `${groups().length} групп`], [`Тест ${m ? MON(m).toLowerCase() : ''}`, St.length && m ? Math.round(fillN/(St.length*6)*100) + '%' : '—', `${fillN} из ${St.length*6} оценок`], ['Родители в системе', (S.parents||[]).length, `заходили: ${(S.parents||[]).filter(p=>p.last_login).length} · детей без родителя: ${noParent.length}`], ['Комментарии за месяц', S.comments.filter(c => c.date >= mStart).length, `без комментария: ${St.filter(s => !S.comments.some(c => c.student_id === s.id && c.date >= mStart)).length} детей`], ['В зоне риска', risk.length, 'упали на 100+ или ниже 600']].forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
+  [['Учеников', St.length, `${groups().length} групп`], [`Заполнено · ${m ? MON(m).toLowerCase() : ''}`, St.length && m ? Math.round(fillN/(St.length*6)*100) + '%' : '—', `${fillN} из ${St.length*6} оценок`], ['Родители в системе', (S.parents||[]).length, `заходили: ${(S.parents||[]).filter(p=>p.last_login).length} · детей без родителя: ${noParent.length}`], ['Комментарии за месяц', S.comments.filter(c => c.date >= mStart).length, `без комментария: ${St.filter(s => !S.comments.some(c => c.student_id === s.id && c.date >= mStart)).length} детей`], ['В зоне риска', risk.length, 'упали на 100+ или ниже 600']].forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
   if (can('reports_view')) w.append(k);
   const tabs = el('div',{class:'tabs'});
-  const T = [['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','👧 Ученики', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
+  const T = [['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
   if (!T.some(x => x[0] === aState.tab)) aState.tab = T[0][0];
   T.forEach(([kk,l]) => tabs.append(el('button',{class: aState.tab === kk ? 'on' : '', onclick: () => { if (kk === 'cards') cState.view = 'list'; aState.tab = kk; render(); }}, l)));
   w.append(tabs);
@@ -910,7 +911,7 @@ function demoApi(action, a) {
 }
 const DEMO_STEPS = [
   { t: 'Добро пожаловать!', d: 'Это короткое обучение на ДЕМО-данных — ничего реального вы не испортите. Пройдите все шаги по порядку: кнопка «Дальше» откроется, когда шаг будет выполнен. В конце вы сможете работать с настоящими учениками. Займёт 7–10 минут.', ok: () => true },
-  { t: 'Добавьте ученика', d: 'Откройте вкладку «👧 Ученики», впишите любое имя (например, своё), группу «Демо-группа» и нажмите «＋ Добавить». В реальной работе учеников добавляет администратор.', hl: ['👧 Ученики', '＋ Добавить'], ok: () => !!demoNew() },
+  { t: 'Добавьте ученика', d: 'Откройте вкладку «🗂 Ученики и группы», впишите любое имя (например, своё), группу «Демо-группа» и нажмите «＋ Добавить». В реальной работе учеников добавляет администратор.', hl: ['🗂 Ученики и группы', '＋ Добавить'], ok: () => !!demoNew() },
   { t: 'Внесите месячный балл', d: () => `Вкладка «📝 Журнал и тесты» → «📝 Месячный тест» → месяц «Декабрь». В строке «${demoNew().name}» впишите балл по АНГЛИЙСКОМУ (например, 150 из 200). Сохраняется само.`, hl: ['📝 Журнал и тесты', '📝 Месячный тест', 'Декабрь'], ok: () => demoNew().months['2026-12'][3] != null },
   { t: 'Создайте тест по фото', d: 'Вкладка «📷 Тест по вопросам» → «＋ Новый тест по фото». Предмет — Математика. Нажмите «📎 Взять пример фото» (в работе вы фотографируете чистый лист теста телефоном), затем «2. Распознать вопросы (ИИ)». ИИ сам подберёт тему к каждому вопросу — проверьте и нажмите «4. Сохранить тест».', hl: ['📷 Тест по вопросам', '＋ Новый тест по фото', '📎 Взять пример фото', '2. Распознать вопросы (ИИ)', '4. Сохранить тест'], ok: () => DEMO.S.qtests.length > 0 },
   { t: 'Отметьте ошибки ученика', d: () => `Допустим, ${demoNew().name} ошибся в вопросах 1 и 4. Вопрос 1 — про скидку 15%, поэтому ИИ записал тему «${DEMO.S.qtests[0].topics[0]}». В строке ученика в поле «Ошибки» впишите «1, 4» и нажмите Enter или кликните мимо. Остальные вопросы станут верными. Так по каждой теме считается %.`, hl: [], ok: () => { const q = DEMO.S.qtests[0], m = q && q.marks[demoNew().id]; return !!m && m.includes('0'); } },
