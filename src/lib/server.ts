@@ -127,7 +127,8 @@ export async function state(D: D1Database, me: Acc | null) {
   if (can(me, "settings_manage")) {
     const k = await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>();
     const md = await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>();
-    out.settings = { geminiSet: !!k, geminiModel: md?.value || "gemini-3.5-flash" };
+    const bk = await D.prepare("SELECT value FROM settings WHERE key = 'backup_last'").first<{ value: string }>();
+    out.settings = { backupLast: bk?.value || null, geminiSet: !!k, geminiModel: md?.value || "gemini-3.5-flash" };
   }
   return out;
 }
@@ -312,6 +313,13 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       const acc = await D.prepare("SELECT owner, role FROM accounts WHERE id = ?").bind(a.id).first<{ owner: number; role: string }>(); need(acc && acc.role !== "parent" && !acc.owner, "Не найдено");
       await D.prepare("UPDATE accounts SET onboarded = 0 WHERE id = ?").bind(a.id).run(); return { ok: true };
     }
+    case "backup_key_new": {
+      need(M.owner, "Ключ резервного копирования создаёт только главный администратор");
+      const key = hex(rnd(32));
+      await D.prepare("INSERT INTO settings (key, value) VALUES ('backup_key_hash', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(await tokHash(key)).run();
+      return { ok: true, key };
+    }
+    case "backup_now": { need(can(M, "settings_manage"), "Нет права на резервную копию"); return backupData(D); }
     case "role_save": {
       need(M.owner, "Роли создаёт только главный администратор");
       const name = String(a.name || "").trim().slice(0, 60); need(name.length >= 2, "Впишите название роли");
@@ -485,4 +493,26 @@ ${JSON.stringify(inp)}`;
   };
   await D.prepare("INSERT INTO ai_notes (student_id, subj, month, input_hash, json, by_id) VALUES (?, ?, ?, ?, ?, ?)").bind(a.sid, a.subj, inp.months.length ? inp.months[inp.months.length - 1].month : null, hash, JSON.stringify(review), M.id).run();
   return { ok: true, cached: false, review, debugPrompt: key === "MOCK" ? prompt : undefined };
+}
+
+// ---------- резервная копия: все учебные данные, без паролей, сессий и ключей
+const BACKUP_TABLES: [string, string][] = [
+  ["students", "SELECT * FROM students"], ["scores", "SELECT * FROM scores"], ["score_log", "SELECT * FROM score_log"], ["months", "SELECT * FROM months"],
+  ["comments", "SELECT * FROM comments"], ["lessons", "SELECT * FROM lessons"], ["lesson_att", "SELECT * FROM lesson_att"],
+  ["qtests", "SELECT * FROM qtests"], ["qmarks", "SELECT * FROM qmarks"], ["topic_scores", "SELECT * FROM topic_scores"], ["ai_notes", "SELECT * FROM ai_notes"],
+  ["roles", "SELECT * FROM roles"], ["parent_kids", "SELECT * FROM parent_kids"],
+  ["accounts", "SELECT id, role, name, phone, subj, role_id, owner, onboarded, last_login, created FROM accounts"],
+];
+export async function backupData(D: D1Database) {
+  const tables: Record<string, unknown[]> = {}; const counts: Record<string, number> = {};
+  for (const [name, sql] of BACKUP_TABLES) { const r = (await D.prepare(sql).all()).results; tables[name] = r; counts[name] = r.length; }
+  return { ok: true, format: "zerdeli-kabinet-backup", version: 1, created: nowIso(), counts, tables };
+}
+// вызов без входа, по секретному ключу (для еженедельной выгрузки Google Apps Script)
+export async function backupByKey(D: D1Database, key: string | null) {
+  const h = (await D.prepare("SELECT value FROM settings WHERE key = 'backup_key_hash'").first<{ value: string }>())?.value;
+  if (!key || !/^[0-9a-f]{64}$/.test(key) || !h || !safeEq(await tokHash(key), h)) { await new Promise(r => setTimeout(r, 500)); fail(403, "Неверный ключ резервного копирования"); }
+  const data = await backupData(D);
+  await D.prepare("INSERT INTO settings (key, value) VALUES ('backup_last', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(data.created).run();
+  return data;
 }
