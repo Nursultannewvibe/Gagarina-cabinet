@@ -120,6 +120,9 @@ export async function state(D: D1Database, me: Acc | null) {
     out.roles = ((await D.prepare("SELECT id, name, perms, sort, (SELECT COUNT(*) FROM accounts WHERE role_id = roles.id) AS used FROM roles ORDER BY sort, name").all()).results as any[]).map(r => ({ ...r, perms: JSON.parse(r.perms) }));
     out.permList = PERMS;
   }
+  if (can(me, "students_manage")) {
+    out.archived = (await D.prepare("SELECT s.id, s.name, s.grp AS 'group', s.left_at, s.left_reason, (SELECT COUNT(*) FROM parent_kids pk WHERE pk.student_id = s.id) AS parents FROM students s WHERE s.archived = 1 ORDER BY s.left_at DESC").all()).results;
+  }
   if (can(me, "parents_manage")) {
     const parents = (await D.prepare("SELECT a.id, a.name, a.phone, a.temp, a.last_login, (SELECT json_group_array(student_id) FROM parent_kids WHERE parent_id = a.id) AS sids FROM accounts a WHERE a.role = 'parent' ORDER BY a.name").all()).results as any[];
     out.parents = parents.map(p => ({ ...p, sids: JSON.parse(p.sids || "[]") }));
@@ -337,12 +340,49 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
     }
     case "student_save": {
       need(can(M, "students_manage"), "Нет права управлять учениками");
-      const name = String(a.name || "").trim(), grp = String(a.group || "").trim(); need(name.length >= 2 && grp.length >= 1, "Имя и группа обязательны");
+      const name = String(a.name || "").trim().replace(/\s+/g, " ").slice(0, 80), grp = String(a.group || "").trim().replace(/\s+/g, " ").slice(0, 40);
+      need(name.length >= 2 && grp.length >= 1, "Имя и группа обязательны");
+      if (!a.force) {
+        const dup = await findByName(D, name, a.id || 0);
+        if (dup) return { ok: false, dup: { id: dup.id, group: dup.grp, archived: !!dup.archived } };
+      }
       if (a.id) await D.prepare("UPDATE students SET name = ?, grp = ? WHERE id = ?").bind(name, grp, a.id).run();
-      else await D.prepare("INSERT INTO students (name, grp) VALUES (?, ?)").bind(name, grp).run();
+      else await D.prepare("INSERT INTO students (name, grp, added_at) VALUES (?, ?, ?)").bind(name, grp, nowIso()).run();
       return { ok: true };
     }
-    case "student_archive": { need(can(M, "students_manage"), "Нет права управлять учениками"); await D.prepare("UPDATE students SET archived = 1 WHERE id = ?").bind(a.id).run(); return { ok: true }; }
+    case "student_bulk": {
+      need(can(M, "students_manage"), "Нет права управлять учениками");
+      const grp = String(a.group || "").trim().replace(/\s+/g, " ").slice(0, 40); need(grp.length >= 1, "Укажите группу");
+      const names = [...new Set((Array.isArray(a.names) ? a.names : []).map((x: unknown) => String(x).trim().replace(/\s+/g, " ").slice(0, 80)).filter((x: string) => x.length >= 2))].slice(0, 100) as string[];
+      need(names.length, "Впишите хотя бы одно имя");
+      const added: string[] = [], skipped: { name: string; group: string; archived: boolean }[] = [];
+      for (const name of names) {
+        const dup = await findByName(D, name, 0);
+        if (dup) { skipped.push({ name, group: dup.grp, archived: !!dup.archived }); continue; }
+        await D.prepare("INSERT INTO students (name, grp, added_at) VALUES (?, ?, ?)").bind(name, grp, nowIso()).run(); added.push(name);
+      }
+      return { ok: true, added, skipped };
+    }
+    case "student_archive": {
+      need(can(M, "students_manage"), "Нет права управлять учениками");
+      const reason = String(a.reason || "").trim().slice(0, 200); need(reason.length >= 2, "Укажите причину");
+      await D.prepare("UPDATE students SET archived = 1, left_at = ?, left_reason = ? WHERE id = ?").bind(nowIso(), reason, a.id).run(); return { ok: true };
+    }
+    case "student_restore": {
+      need(can(M, "students_manage"), "Нет права управлять учениками");
+      const grp = String(a.group || "").trim().slice(0, 40);
+      await D.prepare("UPDATE students SET archived = 0, left_at = NULL, left_reason = NULL" + (grp ? ", grp = ?" : "") + " WHERE id = ?").bind(...(grp ? [grp, a.id] : [a.id])).run(); return { ok: true };
+    }
+    case "student_delete": {
+      need(M.owner, "Удалить навсегда может только главный администратор");
+      const st = await D.prepare("SELECT name, archived FROM students WHERE id = ?").bind(a.id).first<{ name: string; archived: number }>(); need(st, "Не найдено");
+      need(st!.archived, "Сначала исключите ученика — удалить можно только из архива");
+      need(nameKey(String(a.confirm || "")) === nameKey(st!.name), "Для подтверждения впишите имя ученика точно");
+      const id = a.id;
+      await D.batch(["DELETE FROM scores WHERE student_id = ?", "DELETE FROM score_log WHERE student_id = ?", "DELETE FROM comments WHERE student_id = ?", "DELETE FROM qmarks WHERE student_id = ?",
+        "DELETE FROM topic_scores WHERE student_id = ?", "DELETE FROM lesson_att WHERE student_id = ?", "DELETE FROM ai_notes WHERE student_id = ?", "DELETE FROM parent_kids WHERE student_id = ?", "DELETE FROM students WHERE id = ?"].map(q => D.prepare(q).bind(id)));
+      return { ok: true };
+    }
     case "settings": {
       need(can(M, "settings_manage"), "Нет права менять настройки");
       if (typeof a.geminiKey === "string" && a.geminiKey.trim()) await D.prepare("INSERT INTO settings (key, value) VALUES ('gemini_key', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(a.geminiKey.trim()).run();
@@ -515,4 +555,12 @@ export async function backupByKey(D: D1Database, key: string | null) {
   const data = await backupData(D);
   await D.prepare("INSERT INTO settings (key, value) VALUES ('backup_last', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(data.created).run();
   return data;
+}
+
+// Сравнение имён без учёта регистра, лишних пробелов и ё/е (SQLite lower() не понимает кириллицу)
+const nameKey = (x: string) => String(x).toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
+async function findByName(D: D1Database, name: string, exceptId: number) {
+  const k = nameKey(name);
+  const rows = (await D.prepare("SELECT id, name, grp, archived FROM students WHERE id != ?").bind(exceptId).all()).results as { id: number; name: string; grp: string; archived: number }[];
+  return rows.find(r => nameKey(r.name) === k) || null;
 }

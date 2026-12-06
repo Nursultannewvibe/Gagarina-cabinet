@@ -677,19 +677,86 @@ function rolesTab() {
   roles.forEach(r => W.append(editor({...r, perms:[...r.perms]})));
   return W;
 }
+let stState = { q: '', grp: '', bulk: false, leave: null, showArch: false };
+const LEAVE_REASONS = ['Перестал ходить', 'Поступил в НИШ / окончил подготовку', 'Перевёлся в другой филиал', 'Перешёл в другой центр', 'Финансовые причины', 'Переезд', 'Другое'];
+async function addStudent(name, group, force) {
+  const r = await api('student_save', {name, group, force});
+  if (r && r.dup) {
+    const d = r.dup;
+    if (d.archived) { if (confirm(`«${name}» уже есть в архиве (группа ${d.group}). Вернуть этого ученика вместо создания нового? Его прошлые оценки сохранятся.`)) { if (await api('student_restore', {id: d.id, group})) await reload('Ученик возвращён из архива'); } return false; }
+    if (confirm(`Ученик «${name}» уже есть в группе ${d.group}. Это другой ребёнок с таким же именем? Тогда добавим отдельно — лучше уточнить имя (напр. добавить первую букву отчества).`)) return addStudent(name, group, true);
+    return false;
+  }
+  return !!r;
+}
 function studentsTab() {
-  const W = el('div'); const c = el('div',{class:'card'}); c.append(el('h2',null,'Ученики'));
-  const nm = inp({type:'text', placeholder:'Имя и фамилия ученика', style:'flex:1;min-width:220px;margin:0'});
+  const W = el('div'); const all = S.students || [], arch = S.archived || [];
   const dl = el('datalist',{id:'gl'}); groups().forEach(g => dl.append(el('option',{value:g})));
+  // добавление
+  const c = el('div',{class:'card'});
+  c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Добавить учеников'), el('div',{class:'seg', style:'margin-left:auto'},
+    el('button',{class: stState.bulk ? '' : 'on', onclick: () => { stState.bulk = false; render(); }}, 'Одного'),
+    el('button',{class: stState.bulk ? 'on' : '', onclick: () => { stState.bulk = true; render(); }}, 'Списком'))));
   const gr = inp({type:'text', list:'gl', placeholder:'Группа (напр. 6-1 утро)', style:'width:220px;margin:0'});
-  c.append(el('div',{class:'hdr'}, nm, gr, dl, el('button',{class:'btn', onclick: async () => { if (await api('student_save', {name: nm.value, group: gr.value})) await reload('Ученик добавлен'); }}, '＋ Добавить')));
+  if (!stState.bulk) {
+    const nm = inp({type:'text', placeholder:'Имя и фамилия ученика', style:'flex:1;min-width:220px;margin:0'});
+    c.append(el('div',{class:'hdr', style:'margin-top:10px'}, nm, gr, dl, el('button',{class:'btn', onclick: async () => { if (await addStudent(nm.value, gr.value)) await reload('Ученик добавлен'); }}, '＋ Добавить')));
+  } else {
+    const ta = el('textarea',{class:'in', rows:6, placeholder:'Каждый ученик с новой строки:\nАйдана Сериккызы\nАрсен Болатов\n…'});
+    c.append(el('p',{class:'muted small', style:'margin:8px 0'},'Вставьте список из таблицы или WhatsApp — по одному имени в строке. Все попадут в одну группу. Повторы система пропустит и покажет.'),
+      ta, el('div',{class:'hdr'}, gr, dl, el('button',{class:'btn', onclick: async () => {
+        const names = ta.value.split(/\n|;/).map(x => x.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean);
+        const r = await api('student_bulk', {group: gr.value, names}); if (!r) return;
+        let msg = `Добавлено: ${r.added.length}.`; if (r.skipped.length) msg += ` Пропущены (уже есть): ` + r.skipped.map(x => `${x.name} — ${x.archived ? 'в архиве' : x.group}`).join('; ');
+        if (r.skipped.length) alert(msg); await reload(msg.slice(0, 80));
+      }}, '＋ Добавить всех')));
+  }
   W.append(c);
-  const t = el('table'); t.append(el('tr',null, el('th',null,'Ученик'), el('th',null,'Группа'), el('th',null,'Родители'), el('th',null,'')));
-  (S.students || []).forEach(s => { const g = inp({type:'text', list:'gl', value: s.group, style:'width:170px;margin:0;padding:4px 8px'});
-    g.addEventListener('change', async () => { if (await api('student_save', {id: s.id, name: s.name, group: g.value})) await reload('Группа изменена'); });
-    t.append(el('tr',null, el('td',null,s.name), el('td',null,g), el('td',{class:'small'}, (S.parents || []).filter(p => p.sids.includes(s.id)).map(p => p.name).join(', ') || el('span',{class:'pill p-bad'},'нет')),
-      el('td',null, el('button',{class:'btn sec sm', onclick: async () => { if (confirm(`Убрать ${s.name} в архив? Данные сохранятся, но ребёнок пропадёт из списков.`) && await api('student_archive', {id: s.id})) await reload('В архиве'); }}, 'В архив')))); });
-  W.append(el('div',{class:'card'}, el('div',{class:'tw'}, t))); return W;
+  // список
+  const gs = groups(); const cnt = g => all.filter(s => s.group === g).length;
+  const q = inp({type:'search', placeholder:'Поиск по имени', value: stState.q, style:'flex:1;min-width:160px;margin:0'});
+  const gsel = el('select',{class:'in', onchange: e => { stState.grp = e.target.value; draw(); }}); gsel.append(el('option',{value:''}, `Все группы (${all.length})`)); gs.forEach(g => gsel.append(el('option',{value:g, selected: g === stState.grp ? '' : null}, `${g} (${cnt(g)})`)));
+  const box = el('div');
+  W.append(el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, `Учатся сейчас: ${all.length}`)), el('div',{class:'hdr', style:'margin-top:10px'}, q, gsel),
+    el('p',{class:'muted small', style:'margin:8px 0 0'},'Имя и группу можно исправить прямо в строке — сохраняется само. «Исключить» убирает ученика из списков и закрывает родителю доступ к нему, но все оценки и комментарии остаются в архиве.'), box));
+  function draw() {
+    box.innerHTML = ''; const ql = stState.q.trim().toLowerCase();
+    const rows = all.filter(s => (!stState.grp || s.group === stState.grp) && (!ql || s.name.toLowerCase().includes(ql)));
+    const t = el('table'); t.append(el('tr',null, el('th',null,'Ученик'), el('th',null,'Группа'), el('th',null,'Родители'), el('th',null,'')));
+    rows.forEach(s => {
+      const nm = inp({type:'text', value: s.name, style:'width:100%;min-width:170px;margin:0;padding:4px 8px'});
+      nm.addEventListener('change', async () => { const r = await api('student_save', {id: s.id, name: nm.value, group: s.group}); if (r && r.dup) { toast(`Имя «${nm.value}» уже занято (${r.dup.archived ? 'архив' : r.dup.group})`); nm.value = s.name; } else if (r) await reload('Имя исправлено'); });
+      const g = inp({type:'text', list:'gl', value: s.group, style:'width:150px;margin:0;padding:4px 8px'});
+      g.addEventListener('change', async () => { if (await api('student_save', {id: s.id, name: s.name, group: g.value, force: true})) await reload('Группа изменена'); });
+      const ps = (S.parents || []).filter(p => p.sids.includes(s.id));
+      t.append(el('tr',null, el('td',null, nm), el('td',null, g),
+        el('td',{class:'small'}, ps.length ? ps.map(p => p.name).join(', ') : can('parents_manage') ? el('button',{class:'btn sec sm', onclick: () => { pf = {name:'', phone:'', sids:[s.id]}; aState.tab = 'parents'; render(); scrollTo({top:0}); }}, '＋ родитель') : el('span',{class:'pill p-bad'},'нет')),
+        el('td',{style:'white-space:nowrap'}, el('button',{class:'btn sec sm', onclick: () => { stState.leave = stState.leave === s.id ? null : s.id; draw(); }}, 'Исключить'))));
+      if (stState.leave === s.id) {
+        const rs = el('select',{class:'in'}); LEAVE_REASONS.forEach(x => rs.append(el('option',{value:x}, x)));
+        const note = inp({type:'text', placeholder:'Комментарий (необязательно)', style:'flex:1;min-width:160px;margin:0'});
+        t.append(el('tr',{class:'leave'}, el('td',{colspan:4}, el('div',{class:'hdr'}, el('b',null, `Исключить ${s.name}?`), rs, note,
+          el('button',{class:'btn sec sm', onclick: () => { stState.leave = null; draw(); }}, 'Отмена'),
+          el('button',{class:'btn sm', onclick: async () => { if (await api('student_archive', {id: s.id, reason: rs.value + (note.value.trim() ? ': ' + note.value.trim() : '')})) { stState.leave = null; await reload(`${s.name} — в архиве`); } }}, 'Исключить')),
+          ps.length ? el('div',{class:'muted small', style:'margin-top:6px'}, `Родитель (${ps.map(p => p.name).join(', ')}) перестанет видеть этого ребёнка. Если у родителя других детей нет — удалите его доступ во вкладке «Родители».`) : null)));
+      }
+    });
+    if (!rows.length) box.append(el('p',{class:'muted'},'Никого не нашли.')); else box.append(el('div',{class:'tw'}, t));
+  }
+  q.addEventListener('input', () => { stState.q = q.value; draw(); });
+  draw();
+  // архив
+  const ac = el('div',{class:'card'});
+  ac.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, `Архив (выбывшие): ${arch.length}`), arch.length ? el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { stState.showArch = !stState.showArch; render(); }}, stState.showArch ? 'Скрыть' : 'Показать') : null));
+  if (stState.showArch && arch.length) {
+    const t = el('table'); t.append(el('tr',null, el('th',null,'Ученик'), el('th',null,'Была группа'), el('th',null,'Когда'), el('th',null,'Причина'), el('th',null,'')));
+    arch.forEach(s => t.append(el('tr',null, el('td',null, s.name), el('td',null, s.group), el('td',{class:'small', style:'white-space:nowrap'}, s.left_at ? fmtD(s.left_at.slice(0,10)) : '—'), el('td',{class:'small'}, s.left_reason || '—'),
+      el('td',{style:'white-space:nowrap'}, el('button',{class:'btn sec sm', onclick: async () => { const g = prompt(`Вернуть ${s.name}. В какую группу?`, s.group); if (g === null) return; if (await api('student_restore', {id: s.id, group: g})) await reload(`${s.name} снова учится`); }}, 'Вернуть'),
+        S.me.owner ? [' ', el('button',{class:'btn sec sm', title:'Удалить навсегда вместе с оценками', onclick: async () => { const c = prompt(`Удалить ${s.name} НАВСЕГДА вместе со всеми оценками, комментариями и тестами? Это нельзя отменить (в недельной резервной копии данные останутся до её удаления).\n\nДля подтверждения впишите имя ученика:`); if (c === null) return; if (await api('student_delete', {id: s.id, confirm: c})) await reload('Удалено навсегда'); }}, '🗑')] : null))));
+    ac.append(el('div',{class:'tw', style:'margin-top:10px'}, t));
+  } else if (!arch.length) ac.append(el('p',{class:'muted small'},'Здесь будут ученики, которых исключили. Их оценки сохраняются, ученика можно вернуть.'));
+  W.append(ac);
+  return W;
 }
 function settingsTab() {
   const W = el('div'); const st = S.settings || {};
