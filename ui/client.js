@@ -59,7 +59,9 @@ const groups = () => [...new Set((S.students || []).map(s => s.group))].sort();
 const MKEYS = () => { const ks = (S.months || []).map(m => m.month); return [...new Set(ks)].sort(); };
 const isPub = m => !!(S.months || []).find(x => x.month === m && x.published);
 const pubMonths = () => MKEYS().filter(isPub);
-const grpAvg = (g, m) => { const xs = (S.students || []).filter(s => s.group === g && total(s.months[m]) != null).map(s => total(s.months[m])); return xs.length ? Math.round(xs.reduce((a,b)=>a+b,0)/xs.length) : null; };
+const grpOf = (s, m) => (s.mgrp && s.mgrp[m]) || s.group;
+const isNew = s => !!s.addedAt && Date.now() - Date.parse(s.addedAt) < 45 * 864e5 && !Object.values(s.months || {}).some(v => v && v.some(x => x != null));
+const grpAvg = (g, m) => { const xs = (S.students || []).filter(s => grpOf(s, m) === g && total(s.months[m]) != null).map(s => total(s.months[m])); return xs.length ? Math.round(xs.reduce((a,b)=>a+b,0)/xs.length) : null; };
 const can = p => !!(S.me && (S.me.owner || (S.me.perms || []).includes(p)));
 const mySubj = () => can('all_subjects') ? SUBJ.map(x => x[0]) : S.me.subj;
 const ADMIN_PERMS = ['reports_view','month_publish','parents_manage','students_manage','staff_manage','settings_manage'];
@@ -200,13 +202,13 @@ function subjGrid(s, onPick) {
 }
 function parentNav(s) {
   return { staff: false, back: () => { pSubj = null; render(); scrollTo({top:0}); }, open: () => pOpen, setOpen: v => { pOpen = v; render(); },
-    gs: (mm, k) => ((S.groupSubjAvg || []).find(x => x.group === s.group && x.month === mm && x.subj === k) || {}).avg ?? null, gt: () => null };
+    gs: (mm, k) => ((S.groupSubjAvg || []).find(x => x.group === grpOf(s, mm) && x.month === mm && x.subj === k) || {}).avg ?? null, gt: () => null };
 }
 function parentView(s) {
   if (pSubj) return subjView(s, pSubj, parentNav(s));
   const w = el('div',{class:'wrap narrow'}); const first = s.name.split(' ')[0];
   w.append(el('h1',null,s.name), el('p',{class:'muted'}, `Группа ${s.group} · Zerdeli, Гагарина 93`));
-  w.append(heroCard(s, mm => ((S.groupAvg || []).find(x => x.group === s.group && x.month === mm) || {}).avg ?? null));
+  w.append(heroCard(s, mm => ((S.groupAvg || []).find(x => x.group === grpOf(s, mm) && x.month === mm) || {}).avg ?? null));
   // предметы
   w.append(el('h2',{style:'margin:22px 0 4px'},'Предметы'), el('p',{class:'muted small', style:'margin:0 0 10px'},'Нажмите на предмет — внутри результаты по темам и советы.'));
   w.append(subjGrid(s, k => { pSubj = k; pOpen = null; render(); scrollTo({top:0}); }));
@@ -532,29 +534,31 @@ function adminView() {
   [['Учеников', St.length, `${groups().length} групп`], [`Заполнено · ${m ? MON(m).toLowerCase() : ''}`, St.length && m ? Math.round(fillN/(St.length*6)*100) + '%' : '—', `${fillN} из ${St.length*6} оценок`], ['Родители в системе', (S.parents||[]).length, `заходили: ${(S.parents||[]).filter(p=>p.last_login).length} · детей без родителя: ${noParent.length}`], ['Комментарии за месяц', S.comments.filter(c => c.date >= mStart).length, `без комментария: ${St.filter(s => !S.comments.some(c => c.student_id === s.id && c.date >= mStart)).length} детей`], ['В зоне риска', risk.length, 'упали на 100+ или ниже 600']].forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
   if (can('reports_view')) w.append(k);
   const tabs = el('div',{class:'tabs'});
-  const T = [['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
+  const T = [['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
   if (!T.some(x => x[0] === aState.tab)) aState.tab = T[0][0];
   T.forEach(([kk,l]) => tabs.append(el('button',{class: aState.tab === kk ? 'on' : '', onclick: () => { if (kk === 'cards') cState.view = 'list'; aState.tab = kk; render(); }}, l)));
   w.append(tabs);
-  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab, roles: rolesTab, cards: studentCards}[aState.tab]();
+  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab, roles: rolesTab, cards: studentCards, churn: churnTab}[aState.tab]();
   w.append(V); return w;
 }
 function riskList() {
   const ms = MKEYS().filter(isPub); const m = ms[ms.length-1], pv = ms[ms.length-2]; if (!m) return [];
-  return (S.students || []).filter(s => { const n = total(s.months[m]), o = pv ? total(s.months[pv]) : null; return (n != null && o != null && n - o <= -100) || (n != null && n < 600); }).map(s => ({s, n: total(s.months[m]), o: pv ? total(s.months[pv]) : null, m, pv}));
+  return (S.students || []).filter(s => !s.paused).filter(s => { const n = total(s.months[m]), o = pv ? total(s.months[pv]) : null; return (n != null && o != null && n - o <= -100) || (n != null && n < 600); }).map(s => ({s, n: total(s.months[m]), o: pv ? total(s.months[pv]) : null, m, pv}));
 }
 function controlTab() {
   const c = el('div',{class:'card'}); const ms = MKEYS(); if (!ms.includes(curMonth)) ms.push(curMonth);
   for (const m of ms.slice(-3).reverse()) {
     const t = el('table'); t.append(el('tr',null, el('th',null,'Группа'), ...SUBJ.map(x => el('th',{class:'n'}, x[1]))));
     let full = true;
-    for (const g of groups()) { const kids = S.students.filter(s => s.group === g);
-      t.append(el('tr',null, el('td',null,`${g} (${kids.length})`), ...SUBJ.map((x,i) => { const n = kids.filter(s => s.months[m] && s.months[m][i] != null).length; if (n < kids.length) full = false; return el('td',{class:'n'}, el('span',{class:'pill ' + (n === kids.length ? 'p-ok' : n === 0 ? 'p-bad' : 'p-warn')}, `${n}/${kids.length}`)); }))); }
+    for (const g of groups()) { const kids = S.students.filter(s => s.group === g && !s.paused); const pz = S.students.filter(s => s.group === g && s.paused).length;
+      t.append(el('tr',null, el('td',null,`${g} (${kids.length})`, pz ? el('span',{class:'muted small'}, ` +${pz} на паузе`) : null), ...SUBJ.map((x,i) => { const n = kids.filter(s => s.months[m] && s.months[m][i] != null).length; if (n < kids.length) full = false; return el('td',{class:'n'}, el('span',{class:'pill ' + (n === kids.length ? 'p-ok' : n === 0 ? 'p-bad' : 'p-warn')}, `${n}/${kids.length}`)); }))); }
     const pub = isPub(m);
     c.append(el('div',{class:'hdr', style:'margin:14px 0 6px'}, el('h2',{style:'margin:0'}, MON(m)), pub ? el('span',{class:'pill p-ok'},'опубликован родителям') : el('span',{class:'pill p-warn'},'черновик'),
       !can('month_publish') ? null : el('button',{class:'btn ' + (pub ? 'sec' : ''), style:'margin-left:auto', onclick: async () => { if (!pub && !full && !confirm('Заполнено не всё. Детей с пустыми предметами родители увидят без итога. Всё равно опубликовать?')) return; if (await api('month_pub', {month: m, pub: !pub})) await reload(pub ? 'Снято с публикации' : 'Опубликовано — родители увидят результаты'); }}, pub ? 'Снять с публикации' : 'Опубликовать родителям')));
     c.append(el('div',{class:'tw'}, t));
   }
+  const nw = (S.students || []).filter(isNew);
+  if (nw.length) c.prepend(el('div',{class:'demo', style:'margin-bottom:10px'}, el('b',null, `Новенькие без входной диагностики: ${nw.length}. `), nw.map(s => `${s.name} (${s.group})`).join(', '), '. Проведите диагностику и внесите баллы в «Месячный тест» текущего месяца — иначе первый тест не с чем сравнить.'));
   c.append(el('p',{class:'muted small'},'Красное — учитель ещё не вносил. Опубликованный месяц учителя изменить не могут — только администратор (каждое изменение сохраняется в истории).'));
   return c;
 }
@@ -602,7 +606,7 @@ function parentsTab() {
   const P = S.parents || [];
   const t = el('table'); t.append(el('tr',null, el('th',null,'Родитель'), el('th',null,'Номер'), el('th',null,'Дети'), el('th',null,'Пароль'), el('th',null,'Последний вход'), el('th',null,'')));
   P.forEach(p => t.append(el('tr',null, el('td',null,p.name), el('td',{style:'white-space:nowrap'}, p.phone), el('td',null, p.sids.map(id => el('span',{class:'pill p-g', style:'margin:1px 3px 1px 0'}, (sById(id)||{}).name || 'архив'))),
-    el('td',null, p.temp ? el('span',{class:'pill p-warn'},'временный') : el('span',{class:'pill p-ok'},'свой')), el('td',{class:'small'}, p.last_login ? fmtD(p.last_login) : el('span',{class:'pill p-bad'},'не заходил')),
+    el('td',null, p.disabled ? el('span',{class:'pill p-bad', title:'Все дети родителя исключены'},'доступ закрыт') : p.temp ? el('span',{class:'pill p-warn'},'временный') : el('span',{class:'pill p-ok'},'свой')), el('td',{class:'small'}, p.last_login ? fmtD(p.last_login) : el('span',{class:'pill p-bad'},'не заходил')),
     el('td',{style:'white-space:nowrap'}, el('button',{class:'btn sec sm', onclick: () => { pf = {id:p.id, name:p.name, phone:p.phone, sids:[...p.sids]}; render(); scrollTo({top:0}); }}, 'Изменить'), ' ',
       el('button',{class:'btn sec sm', onclick: async () => { if (!confirm(`Выдать ${p.name} новый временный пароль? Старый перестанет работать.`)) return; const r = await api('account_reset', {id: p.id}); if (r) { await load(); showCreds(p.name, r.phone, r.pass, p.sids.map(id => (sById(id)||{name:''}).name.split(' ')[0]).join(', ')); } }}, 'Сбросить пароль'), ' ',
       el('button',{class:'btn sec sm', onclick: async () => { if (confirm(`Удалить доступ ${p.name}?`) && await api('account_del', {id: p.id})) await reload('Доступ удалён'); }}, '×')))));
@@ -677,7 +681,8 @@ function rolesTab() {
   roles.forEach(r => W.append(editor({...r, perms:[...r.perms]})));
   return W;
 }
-let stState = { q: '', grp: '', bulk: false, leave: null, showArch: false };
+let stState = { q: '', grp: '', bulk: false, leave: null, pause: null, showArch: false };
+const PAUSE_REASONS = ['Болеет', 'Каникулы / отъезд', 'Взяли перерыв', 'Ждём оплату', 'Другое'];
 const LEAVE_REASONS = ['Перестал ходить', 'Поступил в НИШ / окончил подготовку', 'Перевёлся в другой филиал', 'Перешёл в другой центр', 'Финансовые причины', 'Переезд', 'Другое'];
 async function addStudent(name, group, force) {
   const r = await api('student_save', {name, group, force});
@@ -729,16 +734,27 @@ function studentsTab() {
       const g = inp({type:'text', list:'gl', value: s.group, style:'width:150px;margin:0;padding:4px 8px'});
       g.addEventListener('change', async () => { if (await api('student_save', {id: s.id, name: s.name, group: g.value, force: true})) await reload('Группа изменена'); });
       const ps = (S.parents || []).filter(p => p.sids.includes(s.id));
-      t.append(el('tr',null, el('td',null, nm), el('td',null, g),
+      const zz = zoneOf(staffKid(s));
+      t.append(el('tr',{class: s.paused ? 'paused' : ''}, el('td',null, nm, s.paused ? el('div',{class:'small muted'}, `⏸ пауза: ${s.pauseReason || ''}`) : null, isNew(s) ? el('span',{class:'pill p-warn', style:'margin-top:3px'},'новенький — нужна диагностика') : null), el('td',null, g),
         el('td',{class:'small'}, ps.length ? ps.map(p => p.name).join(', ') : can('parents_manage') ? el('button',{class:'btn sec sm', onclick: () => { pf = {name:'', phone:'', sids:[s.id]}; aState.tab = 'parents'; render(); scrollTo({top:0}); }}, '＋ родитель') : el('span',{class:'pill p-bad'},'нет')),
-        el('td',{style:'white-space:nowrap'}, el('button',{class:'btn sec sm', onclick: () => { stState.leave = stState.leave === s.id ? null : s.id; draw(); }}, 'Исключить'))));
+        el('td',{style:'white-space:nowrap'}, s.paused ? el('button',{class:'btn sec sm', onclick: async () => { if (await api('student_pause', {id: s.id, on: false})) await reload(`${s.name} снова учится`); }}, '▶ Снять паузу') : el('button',{class:'btn sec sm', onclick: () => { stState.pause = stState.pause === s.id ? null : s.id; stState.leave = null; draw(); }}, '⏸ Пауза'), ' ', el('button',{class:'btn sec sm', onclick: () => { stState.leave = stState.leave === s.id ? null : s.id; stState.pause = null; draw(); }}, 'Исключить'))));
+      if (stState.pause === s.id) {
+        const pr = el('select',{class:'in'}); PAUSE_REASONS.forEach(x => pr.append(el('option',{value:x}, x)));
+        t.append(el('tr',{class:'pausing'}, el('td',{colspan:4}, el('div',{class:'hdr'}, el('b',null, `Пауза для ${s.name}`), pr, el('span',{class:'muted small'},'Ребёнок остаётся в базе, но не считается в контроле тестов и зоне риска.'),
+          el('button',{class:'btn sec sm', onclick: () => { stState.pause = null; draw(); }}, 'Отмена'),
+          el('button',{class:'btn sm', onclick: async () => { if (await api('student_pause', {id: s.id, on: true, reason: pr.value})) { stState.pause = null; await reload(`${s.name} — на паузе`); } }}, 'Поставить паузу')))));
+      }
       if (stState.leave === s.id) {
         const rs = el('select',{class:'in'}); LEAVE_REASONS.forEach(x => rs.append(el('option',{value:x}, x)));
         const note = inp({type:'text', placeholder:'Комментарий (необязательно)', style:'flex:1;min-width:160px;margin:0'});
+        const risky = zz.z === 'red' || zz.z === 'yellow';
+        const cl = el('select',{class:'in'}); [['','Звонок родителю?'],['yes','Звонили родителю'],['no','Не звонили']].forEach(([v, l]) => cl.append(el('option',{value:v}, l)));
         t.append(el('tr',{class:'leave'}, el('td',{colspan:4}, el('div',{class:'hdr'}, el('b',null, `Исключить ${s.name}?`), rs, note,
           el('button',{class:'btn sec sm', onclick: () => { stState.leave = null; draw(); }}, 'Отмена'),
-          el('button',{class:'btn sm', onclick: async () => { if (await api('student_archive', {id: s.id, reason: rs.value + (note.value.trim() ? ': ' + note.value.trim() : '')})) { stState.leave = null; await reload(`${s.name} — в архиве`); } }}, 'Исключить')),
-          ps.length ? el('div',{class:'muted small', style:'margin-top:6px'}, `Родитель (${ps.map(p => p.name).join(', ')}) перестанет видеть этого ребёнка. Если у родителя других детей нет — удалите его доступ во вкладке «Родители».`) : null)));
+          risky ? cl : null,
+          el('button',{class:'btn sm', onclick: async () => { if (risky && !cl.value) return toast('Отметьте, был ли звонок родителю'); const r = await api('student_archive', {id: s.id, reason: rs.value + (note.value.trim() ? ': ' + note.value.trim() : ''), zone: zz.z, called: cl.value || null}); if (r) { stState.leave = null; await reload(r.closedParents && r.closedParents.length ? `${s.name} — в архиве. Доступ закрыт: ${r.closedParents.join(', ')}` : `${s.name} — в архиве`); } }}, 'Исключить')),
+          risky ? el('div',{class:'small', style:'margin-top:6px;color:var(--bad)'}, `${zz.label}: ${zz.reasons.join('; ')}. Перед исключением позвоните родителю — часто ребёнка можно удержать, если показать план по его темам.`) : null,
+          ps.length ? el('div',{class:'muted small', style:'margin-top:6px'}, `Родитель (${ps.map(p => p.name).join(', ')}) перестанет видеть этого ребёнка. Если других учащихся детей у родителя нет — его доступ закроется автоматически и откроется снова, если ребёнка вернуть.`) : null)));
       }
     });
     if (!rows.length) box.append(el('p',{class:'muted'},'Никого не нашли.')); else box.append(el('div',{class:'tw'}, t));
@@ -808,6 +824,7 @@ function staffKid(st) {
 }
 function lastMonths(s) { const ms = Object.keys(s.months).sort().filter(m => total(s.months[m]) != null); return [ms[ms.length-1], ms[ms.length-2]]; }
 function zoneOf(s) {
+  if (s.paused) return { z: 'pause', label: 'Пауза', cls: 'p-g', reasons: [s.pauseReason || 'пауза'], stage: '—', tot: null, d: null };
   const [m, pv] = lastMonths(s); if (!m) return { z: 'none', label: 'нет данных', cls: 'p-g', reasons: [], stage: '—', tot: null, d: null };
   const tot = total(s.months[m]), d = pv ? tot - total(s.months[pv]) : null;
   const low = SUBJ.map(([k, nm, mx], i) => ({ nm, p: Math.round(s.months[m][i] / mx * 100) })).filter(x => x.p < ZONES.lowPct);
@@ -832,7 +849,7 @@ function groupTopicPct(s, k, src, topic) {
   }
   return cache[key].v[topic] ?? null;
 }
-function grpSubjAvg(g, m, i) { const xs = (S.students || []).filter(s => s.group === g && s.months[m] && s.months[m][i] != null).map(s => s.months[m][i]); return xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null; }
+function grpSubjAvg(g, m, i) { const xs = (S.students || []).filter(s => grpOf(s, m) === g && s.months[m] && s.months[m][i] != null).map(s => s.months[m][i]); return xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null; }
 function goCards(patch) { Object.assign(cState, patch); render(); scrollTo({top:0}); }
 function studentCards() {
   const st = cState.sid && (S.students || []).find(x => x.id === cState.sid);
@@ -854,11 +871,11 @@ function cardList() {
   const gs = [...new Set(all.map(x => x.s.group))].sort();
   const q = inp({type:'search', placeholder:'Поиск по имени', value: cState.q, style:'flex:1;min-width:180px;margin:0'});
   const gsel = el('select',{class:'in', onchange: e => { cState.grp = e.target.value; draw(); }}); gsel.append(el('option',{value:''},'Все группы')); gs.forEach(g => gsel.append(el('option',{value:g, selected: g === cState.grp ? '' : null}, g)));
-  const cnt = {red:0, yellow:0, green:0}; all.forEach(x => cnt[x.z.z] = (cnt[x.z.z] || 0) + 1);
-  w.append(el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Ученики'), el('span',{class:'pill p-bad'}, `красная: ${cnt.red}`), el('span',{class:'pill p-warn'}, `жёлтая: ${cnt.yellow}`), el('span',{class:'pill p-ok'}, `зелёная: ${cnt.green}`)),
+  const cnt = {red:0, yellow:0, green:0, pause:0}; all.forEach(x => cnt[x.z.z] = (cnt[x.z.z] || 0) + 1);
+  w.append(el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Ученики'), el('span',{class:'pill p-bad'}, `красная: ${cnt.red}`), el('span',{class:'pill p-warn'}, `жёлтая: ${cnt.yellow}`), el('span',{class:'pill p-ok'}, `зелёная: ${cnt.green}`), cnt.pause ? el('span',{class:'pill p-g'}, `пауза: ${cnt.pause}`) : null),
     el('div',{class:'hdr', style:'margin-top:10px'}, q, gsel), el('p',{class:'muted small', style:'margin:8px 0 0'},'Нажмите на ученика — откроется его дашборд. Сверху — красная зона.')));
   const list = el('div',{class:'slist'}); w.append(list);
-  const ord = {red: 0, yellow: 1, green: 2, none: 3};
+  const ord = {red: 0, yellow: 1, green: 2, none: 3, pause: 4};
   function draw() {
     list.innerHTML = '';
     const ql = cState.q.trim().toLowerCase();
@@ -867,7 +884,7 @@ function cardList() {
     rows.forEach(({s, z, h}) => list.append(el('button',{class:'srow z-' + z.z, onclick: () => goCards({view: 'dash', sid: s.id})},
       el('div',{class:'sr1'}, el('b',null, s.name), el('span',{class:'muted small'}, s.group)),
       el('div',{class:'sr2'}, el('span',{class:'tot'}, z.tot ?? '—', el('span',{class:'muted small'},' / 1500')), z.d != null ? el('span',{class:'chip ' + (z.d >= 0 ? 'up' : 'dn')}, (z.d > 0 ? '+' : '') + z.d) : null,
-        el('span',{class:'pill ' + z.cls}, z.label), h ? el('span',{class:'muted small'}, `тем «нужна помощь»: ${h}`) : null))));
+        el('span',{class:'pill ' + z.cls}, z.label), isNew(s) ? el('span',{class:'pill p-warn'},'новенький') : null, h ? el('span',{class:'muted small'}, `тем «нужна помощь»: ${h}`) : null))));
   }
   q.addEventListener('input', () => { cState.q = q.value; draw(); });
   draw(); return w;
@@ -877,7 +894,7 @@ function cardDash(s) {
   w.append(el('button',{class:'btn sec sm', onclick: () => goCards({view: 'list', sid: null})}, '← Все ученики'));
   w.append(el('h1',{style:'margin-top:12px'}, s.name), el('p',{class:'muted'}, `Группа ${s.group}`));
   w.append(el('div',{class:'card zone z-' + z.z}, el('div',{class:'hdr'}, el('span',{class:'pill ' + z.cls, style:'font-size:14px'}, z.label), el('b',null, 'Этап: ' + z.stage)),
-    z.reasons.length && z.z !== 'green' ? el('div',{style:'margin-top:8px'}, `Почему ${z.z === 'red' ? 'красная' : 'жёлтая'}: ${z.reasons.join('; ')}`) : el('div',{class:'muted', style:'margin-top:8px'}, z.z === 'green' ? 'Провалов по предметам нет.' : ''),
+    z.z === 'pause' ? el('div',{style:'margin-top:8px'}, `На паузе: ${s.pauseReason || ''}${s.pausedAt ? ' · с ' + fmtD(s.pausedAt.slice(0,10)) : ''}`) : z.reasons.length && z.z !== 'green' ? el('div',{style:'margin-top:8px'}, `Почему ${z.z === 'red' ? 'красная' : 'жёлтая'}: ${z.reasons.join('; ')}`) : el('div',{class:'muted', style:'margin-top:8px'}, z.z === 'green' ? 'Провалов по предметам нет.' : ''),
     el('button',{class:'btn', style:'margin-top:12px', onclick: () => goCards({view: 'subjects'})}, '📚 Предметы и темы →')));
   w.append(heroCard(s, mm => grpAvg(s.group, mm)));
   // комментарии
@@ -1032,5 +1049,32 @@ function demoHighlight() {
   for (const label of st.hl) { const b = bs.find(x => x.textContent.trim().startsWith(label) && !x.closest('.demopanel')); if (b && !b.classList.contains('on')) { b.classList.add('hlx'); break; } }
 }
 
+
+// ================= ОТТОК =================
+function churnTab() {
+  const W = el('div'); const L = S.churn || [];
+  const byM = {}; L.forEach(x => { const m = (x.left_at || '').slice(0, 7); (byM[m] = byM[m] || []).push(x); });
+  const ms = Object.keys(byM).sort().reverse();
+  const active = (S.students || []).length;
+  W.append(el('div',{class:'card'}, el('h2',null,'Отток учеников'),
+    el('p',{class:'muted small'},'Кто и почему ушёл, из какой зоны и был ли звонок родителю перед уходом. Цель — чтобы дети из красной и жёлтой зоны не уходили без разговора с родителем: часто их можно удержать планом по слабым темам.'),
+    L.length ? null : el('p',{class:'muted'},'Пока никто не исключён. Данные появятся, когда ученика исключат с причиной во вкладке «Ученики и группы».')));
+  if (!L.length) return W;
+  const t = el('table'); t.append(el('tr',null, el('th',null,'Месяц'), el('th',{class:'n'},'Ушло'), el('th',{class:'n'},'% от учащихся'), el('th',{class:'n'},'Из красной / жёлтой'), el('th',{class:'n'},'Звонили / нет'), el('th',null,'Главные причины')));
+  ms.forEach(m => { const xs = byM[m]; const risky = xs.filter(x => x.left_zone === 'red' || x.left_zone === 'yellow'); const called = risky.filter(x => x.left_called === 'yes').length;
+    const rs = {}; xs.forEach(x => { const k = (x.left_reason || '—').split(':')[0]; rs[k] = (rs[k] || 0) + 1; });
+    t.append(el('tr',null, el('td',null, MON(m)), el('td',{class:'n'}, el('b',null, xs.length)), el('td',{class:'n'}, Math.round(xs.length / Math.max(1, active + xs.length) * 100) + '%'),
+      el('td',{class:'n'}, `${xs.filter(x => x.left_zone === 'red').length} / ${xs.filter(x => x.left_zone === 'yellow').length}`),
+      el('td',{class:'n'}, risky.length ? el('span',{class:'pill ' + (called === risky.length ? 'p-ok' : 'p-bad')}, `${called} / ${risky.length - called}`) : '—'),
+      el('td',{class:'small'}, Object.entries(rs).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} — ${n}`).join('; ')))); });
+  W.append(el('div',{class:'card'}, el('div',{class:'tw'}, t)));
+  const t2 = el('table'); t2.append(el('tr',null, el('th',null,'Ученик'), el('th',null,'Группа'), el('th',null,'Когда'), el('th',null,'Зона'), el('th',null,'Звонок'), el('th',null,'Причина')));
+  const ZL = {red: ['красная','p-bad'], yellow: ['жёлтая','p-warn'], green: ['зелёная','p-ok'], none: ['нет данных','p-g']};
+  L.forEach(x => { const z = ZL[x.left_zone] || ['—','p-g'];
+    t2.append(el('tr',null, el('td',null, x.name), el('td',null, x.group), el('td',{class:'small'}, fmtD(x.left_at.slice(0,10))), el('td',null, el('span',{class:'pill ' + z[1]}, z[0])),
+      el('td',null, x.left_called === 'yes' ? '✓ был' : x.left_called === 'no' ? el('span',{class:'pill p-bad'},'не было') : '—'), el('td',{class:'small'}, x.left_reason || '—'))); });
+  W.append(el('div',{class:'card'}, el('h2',null,'Все выбывшие'), el('div',{class:'tw'}, t2)));
+  return W;
+}
 load();
 })();
