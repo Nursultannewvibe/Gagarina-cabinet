@@ -85,7 +85,7 @@ export async function state(D: D1Database, me: Acc | null) {
     const att = lessons.length && ids.length ? (await D.prepare(`SELECT lesson_id, student_id FROM lesson_att WHERE lesson_id IN (${ph(lessons)}) AND student_id IN (${ph(ids)})`).bind(...lessons.map(l => l.id), ...ids).all()).results as any[] : [];
     const plan = grps.length ? (await D.prepare(`SELECT id, subj, grp, ord, title, done_at FROM plan_topics WHERE grp IN (${ph(grps)}) ORDER BY subj, ord, id`).bind(...grps).all()).results as any[] : [];
     const lmarks = lessons.length && ids.length ? (await D.prepare(`SELECT lesson_id, student_id, hw, act FROM lesson_marks WHERE lesson_id IN (${ph(lessons)}) AND student_id IN (${ph(ids)})`).bind(...lessons.map(l => l.id), ...ids).all()).results as any[] : [];
-    const lfiles = lessons.length ? (await D.prepare(`SELECT id, kind, lesson_id, student_id, name, mime, size, created FROM files WHERE lesson_id IN (${ph(lessons)}) AND (kind = 'lesson'${ids.length ? ` OR student_id IN (${ph(ids)})` : ""})`).bind(...lessons.map(l => l.id), ...ids).all()).results as any[] : [];
+    const lfiles = lessons.length ? (await D.prepare(`SELECT id, kind, lesson_id, student_id, name, mime, size, created FROM files WHERE lesson_id IN (${ph(lessons)}) AND kind = 'lesson'`).bind(...lessons.map(l => l.id)).all()).results as any[] : [];
     const ts = ids.length ? (await D.prepare(`SELECT t.student_id, t.subj, t.month, t.source, t.topic, t.pct, t.n, t.ok FROM topic_scores t JOIN months mo ON mo.month = t.month AND mo.published = 1 WHERE t.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
     const savg = grps.length ? (await D.prepare(`SELECT sc.grp, sc.month, sc.subj, AVG(sc.val) AS a FROM scores sc WHERE sc.grp IN (${ph(grps)}) GROUP BY sc.grp, sc.month, sc.subj`).bind(...grps).all()).results as any[] : [];
     const qt = ids.length ? (await D.prepare(`SELECT q.id, q.subj, q.title, q.month, q.topics, q.fix, m.student_id, m.marks FROM qtests q JOIN qmarks m ON m.qtest_id = q.id WHERE q.published = 1 AND m.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
@@ -95,7 +95,7 @@ export async function state(D: D1Database, me: Acc | null) {
         months: Object.fromEntries([...pub].map(m => [m, SUBJ.map(sj => { const r = scores.find(x => x.student_id === k.id && x.month === m && x.subj === sj); return r ? r.val : null; })]).filter(([, v]) => (v as any[]).some(x => x != null))),
         lessons: lessons.filter(l => l.grp === k.grp).map(l => { const mk = lmarks.find(x => x.lesson_id === l.id && x.student_id === k.id);
           return { ...l, was: att.some(a => a.lesson_id === l.id && a.student_id === k.id), hwMark: mk?.hw ?? null, actMark: mk?.act ?? null,
-            files: lfiles.filter(f => f.lesson_id === l.id && f.kind === 'lesson'), subs: lfiles.filter(f => f.lesson_id === l.id && f.kind === 'submission' && f.student_id === k.id) }; }),
+            files: lfiles.filter(f => f.lesson_id === l.id && f.kind === 'lesson') }; }),
         plan: plan.filter(p => p.grp === k.grp),
         qtests: qt.filter(q => q.student_id === k.id).map(q => ({ id: q.id, subj: q.subj, title: q.title, month: q.month, topics: JSON.parse(q.topics), fix: JSON.parse(q.fix), marks: q.marks })),
         topicScores: ts.filter(t => t.student_id === k.id).map(({ student_id, ...t }) => t),
@@ -217,8 +217,6 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
   if (t === "onboard_done") { need(M && M.role !== "parent", "Нет доступа"); await D.prepare("UPDATE accounts SET onboarded = 1 WHERE id = ?").bind(M!.id).run(); return { ok: true }; }
   if (M && M.role !== "parent" && !M.owner && !M.onboarded) fail(403, "Сначала пройдите обучение — оно откроется при входе.");
   switch (t) {
-    case "sub_upload": need(M.role === "parent", "Только для родителя"); return fileUpload(D, M, { ...a, kind: "submission" });
-    case "sub_del": need(M.role === "parent", "Только для родителя"); return fileDel(D, M, a);
     case "comment_read": {
       need(M.role === "parent");
       need(await D.prepare("SELECT 1 FROM parent_kids WHERE parent_id = ? AND student_id = ?").bind(M.id, a.sid).first());
@@ -663,44 +661,35 @@ async function planParse(D: D1Database, M: Acc, a: any) {
   return { ok: true, topics, ai: true };
 }
 
-// ---------- файлы: материалы урока (учитель) и сданные работы (родитель). Хранятся в D1 кусками.
+// ---------- файлы ДЗ и материалов урока: загружает учитель, родитель только скачивает. Хранятся в D1 кусками.
 const FILE_MAX = 5 * 1024 * 1024, CHUNK = 90000;
 const FILE_TYPES = /^(image\/(jpeg|png|webp|heic|heif)|application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)|text\/plain)$/;
 async function fileUpload(D: D1Database, M: Acc, a: any) {
-  const kind = a.kind === "submission" ? "submission" : "lesson";
+  // ДЗ на сайте только скачивают: файлы загружает учитель к уроку
   const l = await D.prepare("SELECT id, subj, grp FROM lessons WHERE id = ?").bind(a.lesson_id).first<{ id: number; subj: string; grp: string }>(); need(l, "Урок не найден");
-  let sid: number | null = null;
-  if (kind === "lesson") need(M.role !== "parent" && can(M, "lessons_write") && canSubj(M, l!.subj), "Нет права загружать материалы");
-  else {
-    sid = Number(a.sid);
-    need(await D.prepare("SELECT 1 FROM parent_kids pk JOIN students s ON s.id = pk.student_id WHERE pk.parent_id = ? AND pk.student_id = ? AND s.grp = ? AND s.archived = 0").bind(M.id, sid, l!.grp).first(), "Это не ваш ребёнок или не его урок");
-    const n = await D.prepare("SELECT COUNT(*) AS n FROM files WHERE lesson_id = ? AND student_id = ? AND kind = 'submission'").bind(l!.id, sid).first<{ n: number }>();
-    need((n?.n || 0) < 10, "Не больше 10 файлов на одно задание");
-  }
+  need(M.role !== "parent" && can(M, "lessons_write") && canSubj(M, l!.subj), "Нет права загружать материалы");
   const mime = String(a.mime || ""); need(FILE_TYPES.test(mime), "Можно загрузить фото, PDF, Word, Excel, PowerPoint или текст");
   const data = String(a.data || ""); need(/^[A-Za-z0-9+/=]+$/.test(data), "Файл повреждён");
   const size = Math.floor(data.length * 3 / 4); need(size > 0 && size <= FILE_MAX, "Файл больше 5 МБ — сожмите или разделите");
+  const n = await D.prepare("SELECT COUNT(*) AS n FROM files WHERE lesson_id = ?").bind(l!.id).first<{ n: number }>(); need((n?.n || 0) < 15, "Не больше 15 файлов на урок");
   const name = String(a.name || "file").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").slice(0, 120);
   const id = hex(rnd(12)), parts: string[] = []; for (let i = 0; i < data.length; i += CHUNK) parts.push(data.slice(i, i + CHUNK));
-  await D.batch([D.prepare("INSERT INTO files (id, kind, lesson_id, student_id, name, mime, size, chunks, by_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, kind, l!.id, sid, name, mime, size, parts.length, M.id),
+  await D.batch([D.prepare("INSERT INTO files (id, kind, lesson_id, student_id, name, mime, size, chunks, by_id) VALUES (?, 'lesson', ?, NULL, ?, ?, ?, ?, ?)").bind(id, l!.id, name, mime, size, parts.length, M.id),
     ...parts.map((p, i) => D.prepare("INSERT INTO file_chunks (file_id, idx, data) VALUES (?, ?, ?)").bind(id, i, p))]);
   return { ok: true, id };
 }
 async function fileDel(D: D1Database, M: Acc, a: any) {
   const f = await D.prepare("SELECT f.*, l.subj FROM files f JOIN lessons l ON l.id = f.lesson_id WHERE f.id = ?").bind(a.id).first<any>(); need(f, "Файл не найден");
-  if (M.role === "parent") need(f.kind === "submission" && f.by_id === M.id, "Можно удалить только свой файл");
-  else need(can(M, "lessons_write") && canSubj(M, f.subj), "Нет права");
+  need(M.role !== "parent" && can(M, "lessons_write") && canSubj(M, f.subj), "Нет права");
   await D.batch([D.prepare("DELETE FROM file_chunks WHERE file_id = ?").bind(a.id), D.prepare("DELETE FROM files WHERE id = ?").bind(a.id)]);
   return { ok: true };
 }
-// скачивание: сотрудник — любой файл; родитель — материалы уроков группы своего ребёнка и свои сданные работы
+// скачивание: сотрудник — любой файл; родитель — материалы уроков группы своего ребёнка
 export async function fileGet(D: D1Database, me: Acc | null, id: string) {
   need(me && !me.temp, "Войдите в кабинет");
   const f = await D.prepare("SELECT f.*, l.grp FROM files f JOIN lessons l ON l.id = f.lesson_id WHERE f.id = ?").bind(id).first<any>(); need(f, "Файл не найден");
   if (me!.role === "parent") {
-    const ok = f.kind === "lesson"
-      ? await D.prepare("SELECT 1 FROM parent_kids pk JOIN students s ON s.id = pk.student_id WHERE pk.parent_id = ? AND s.grp = ? AND s.archived = 0").bind(me!.id, f.grp).first()
-      : await D.prepare("SELECT 1 FROM parent_kids WHERE parent_id = ? AND student_id = ?").bind(me!.id, f.student_id).first();
+    const ok = f.kind === "lesson" && await D.prepare("SELECT 1 FROM parent_kids pk JOIN students s ON s.id = pk.student_id WHERE pk.parent_id = ? AND s.grp = ? AND s.archived = 0").bind(me!.id, f.grp).first();
     need(ok, "Нет доступа к файлу");
   } else need(me!.role !== "parent" && (me!.owner || me!.onboarded), "Нет доступа");
   const rows = (await D.prepare("SELECT data FROM file_chunks WHERE file_id = ? ORDER BY idx").bind(id).all()).results as { data: string }[];
