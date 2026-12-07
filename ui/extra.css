@@ -69,3 +69,7 @@ button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible
 .diagpick{display:flex;flex-direction:column;gap:4px;background:#FFFBF0;border:1px dashed #E8C76A;border-radius:12px;padding:10px 12px;margin-top:10px}
 .glist{display:grid;gap:4px}.glist .gi{display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
 table.sched{border-collapse:collapse;font-size:13px}table.sched th,table.sched td{border:1px solid var(--line);padding:6px 8px;vertical-align:top;white-space:pre-wrap;min-width:60px}table.sched th{background:#F6F6F2}table.sched tr.mine td{background:#F1F8E0}
+.stp{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.stpr{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}.stpr.on .pt{font-weight:600}
+.chips{display:flex;gap:4px}.chips .chip{border:1px solid var(--line);background:#fff;border-radius:16px;padding:4px 9px;font-size:12px;cursor:pointer}.chips .chip.sel{background:var(--lime);border-color:var(--lime);font-weight:700}
+.tpct{display:flex;gap:6px;align-items:center}

@@ -88,6 +88,7 @@ export async function state(D: D1Database, me: Acc | null) {
     const plan = grps.length ? (await D.prepare(`SELECT id, subj, grp, ord, title, done_at FROM plan_topics WHERE grp IN (${ph(grps)}) ORDER BY subj, ord, id`).bind(...grps).all()).results as any[] : [];
     const lmarks = lessons.length && ids.length ? (await D.prepare(`SELECT lesson_id, student_id, hw, act FROM lesson_marks WHERE lesson_id IN (${ph(lessons)}) AND student_id IN (${ph(ids)})`).bind(...lessons.map(l => l.id), ...ids).all()).results as any[] : [];
     const lfiles = lessons.length ? (await D.prepare(`SELECT id, kind, lesson_id, student_id, name, mime, size, created FROM files WHERE lesson_id IN (${ph(lessons)}) AND kind = 'lesson'`).bind(...lessons.map(l => l.id)).all()).results as any[] : [];
+    const stp = ids.length ? (await D.prepare(`SELECT st.student_id, st.plan_id, st.lesson_id, st.pct, st.date, p.title, p.subj, p.grp FROM student_topics st JOIN plan_topics p ON p.id = st.plan_id WHERE st.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
     const ts = ids.length ? (await D.prepare(`SELECT t.student_id, t.subj, t.month, t.source, t.topic, t.pct, t.n, t.ok FROM topic_scores t JOIN months mo ON mo.month = t.month AND mo.published = 1 WHERE t.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
     const savg = grps.length ? (await D.prepare(`SELECT sc.grp, sc.month, sc.subj, AVG(sc.val) AS a FROM scores sc WHERE sc.grp IN (${ph(grps)}) GROUP BY sc.grp, sc.month, sc.subj`).bind(...grps).all()).results as any[] : [];
     const qt = ids.length ? (await D.prepare(`SELECT q.id, q.subj, q.title, q.month, q.topics, q.fix, m.student_id, m.marks FROM qtests q JOIN qmarks m ON m.qtest_id = q.id WHERE q.published = 1 AND m.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
@@ -100,6 +101,7 @@ export async function state(D: D1Database, me: Acc | null) {
           return { ...l, was: att.some(a => a.lesson_id === l.id && a.student_id === k.id), hwMark: mk?.hw ?? null, actMark: mk?.act ?? null,
             files: lfiles.filter(f => f.lesson_id === l.id && f.kind === 'lesson') }; }),
         plan: plan.filter(p => p.grp === k.grp),
+        stopics: stp.filter(x => x.student_id === k.id).map(({ student_id, ...x }) => x),
         qtests: qt.filter(q => q.student_id === k.id).map(q => ({ id: q.id, subj: q.subj, title: q.title, month: q.month, topics: JSON.parse(q.topics), fix: JSON.parse(q.fix), marks: q.marks })),
         topicScores: ts.filter(t => t.student_id === k.id).map(({ student_id, ...t }) => t),
         comments: (comments as any[]).filter(c => c.student_id === k.id) })),
@@ -127,6 +129,7 @@ export async function state(D: D1Database, me: Acc | null) {
   };
   out.schedule = schedule;
   out.sfiles = (await D.prepare("SELECT id, student_id, kind, name, mime, size, note, created FROM student_files ORDER BY created").all()).results;
+  out.stopics = (await D.prepare("SELECT st.student_id, st.plan_id, st.lesson_id, st.pct, st.date, p.title, p.subj, p.grp FROM student_topics st JOIN plan_topics p ON p.id = st.plan_id").all()).results;
   out.plan = (await D.prepare("SELECT id, subj, grp, ord, title, done_at FROM plan_topics ORDER BY subj, grp, ord, id").all()).results;
   out.marks = (await D.prepare("SELECT lesson_id, student_id, hw, act FROM lesson_marks").all()).results;
   out.files = (await D.prepare("SELECT id, kind, lesson_id, student_id, name, mime, size, created FROM files ORDER BY created").all()).results;
@@ -257,7 +260,7 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       await D.prepare("INSERT INTO comments (student_id, author_id, type, text, vis, date) VALUES (?, ?, ?, ?, ?, ?)").bind(a.sid, M.id, a.type, String(a.text).trim().slice(0, 2000), a.vis, today()).run();
       return { ok: true };
     }
-    case "ai_review": return aiReview(D, M, a);
+    case "ai_review": return aiJob(D, M, () => aiReview(D, M, a));
     case "lesson_add": {
       need(can(M, "lessons_write"), "Нет права отмечать темы");
       need(SUBJ.includes(a.subj) && canSubj(M, a.subj), "Это не ваш предмет");
@@ -271,22 +274,34 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       if (pid) await D.batch([D.prepare("UPDATE lessons SET plan_id = ? WHERE id = ?").bind(pid, id), D.prepare("UPDATE plan_topics SET done_at = COALESCE(done_at, ?) WHERE id = ? AND subj = ? AND grp = ?").bind(/^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : today(), pid, a.subj, String(a.group))]);
       return { ok: true, id };
     }
-    case "plan_parse": return planParse(D, M, a);
+    case "plan_parse": need(can(M, "lessons_write"), "Нет права"); return aiJob(D, M, () => planParse(D, M, a));
     case "plan_add": {
       need(can(M, "lessons_write") && SUBJ.includes(a.subj) && canSubj(M, a.subj), "Нет права на программу этого предмета");
       const grp = String(a.group || "").trim(); need(grp, "Выберите группу");
       const titles = (Array.isArray(a.topics) ? a.topics : []).map((x: unknown) => String(x).trim().slice(0, 200)).filter((x: string) => x.length >= 2).slice(0, 150);
       need(titles.length, "Нет тем для добавления");
       const mx = await D.prepare("SELECT COALESCE(MAX(ord), 0) AS m FROM plan_topics WHERE subj = ? AND grp = ?").bind(a.subj, grp).first<{ m: number }>();
-      await D.batch(titles.map((t: string, i: number) => D.prepare("INSERT INTO plan_topics (subj, grp, ord, title) VALUES (?, ?, ?, ?)").bind(a.subj, grp, (mx?.m || 0) + i + 1, t)));
-      return { ok: true, added: titles.length };
+      const res = await D.batch(titles.map((t: string, i: number) => D.prepare("INSERT INTO plan_topics (subj, grp, ord, title) VALUES (?, ?, ?, ?)").bind(a.subj, grp, (mx?.m || 0) + i + 1, t)));
+      return { ok: true, added: titles.length, ids: res.map(r => r.meta.last_row_id) };
     }
     case "plan_set": {
       const p = await D.prepare("SELECT subj FROM plan_topics WHERE id = ?").bind(a.id).first<{ subj: string }>(); need(p, "Тема не найдена");
       need(can(M, "lessons_write") && canSubj(M, p!.subj), "Нет права на программу этого предмета");
-      if (a.del) await D.prepare("DELETE FROM plan_topics WHERE id = ?").bind(a.id).run();
+      if (a.del) await D.batch([D.prepare("DELETE FROM student_topics WHERE plan_id = ?").bind(a.id), D.prepare("DELETE FROM plan_topics WHERE id = ?").bind(a.id)]);
       else if (typeof a.title === "string") { const t = a.title.trim().slice(0, 200); need(t.length >= 2, "Пустая тема"); await D.prepare("UPDATE plan_topics SET title = ? WHERE id = ?").bind(t, a.id).run(); }
       else await D.prepare("UPDATE plan_topics SET done_at = ? WHERE id = ?").bind(a.done ? (/^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : today()) : null, a.id).run();
+      return { ok: true };
+    }
+    case "stopic_set": {
+      // какие темы учитель прошёл с конкретным учеником на этом уроке и на сколько процентов
+      const l = await D.prepare("SELECT id, subj, date FROM lessons WHERE id = ?").bind(a.lesson_id).first<{ id: number; subj: string; date: string }>(); need(l, "Урок не найден");
+      need(can(M, "lessons_write") && canSubj(M, l!.subj), "Это не ваш предмет");
+      const pt = await D.prepare("SELECT subj FROM plan_topics WHERE id = ?").bind(a.plan_id).first<{ subj: string }>(); need(pt && pt.subj === l!.subj, "Тема не из этого предмета");
+      const sids = (Array.isArray(a.sids) ? a.sids : [a.sid]).map(Number).filter(Number.isInteger).slice(0, 60); need(sids.length, "Выберите ученика");
+      const pct = a.pct === null || a.pct === "" ? null : Number(a.pct); if (pct !== null) need(Number.isInteger(pct) && pct >= 1 && pct <= 100, "Процент от 1 до 100");
+      await D.batch(sids.map((sid: number) => pct === null
+        ? D.prepare("DELETE FROM student_topics WHERE student_id = ? AND plan_id = ? AND lesson_id = ?").bind(sid, a.plan_id, l!.id)
+        : D.prepare("INSERT INTO student_topics (student_id, plan_id, lesson_id, pct, date, by_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(student_id, plan_id, lesson_id) DO UPDATE SET pct = excluded.pct, by_id = excluded.by_id").bind(sid, a.plan_id, l!.id, pct, l!.date, M.id)));
       return { ok: true };
     }
     case "lesson_mark": {
@@ -321,7 +336,14 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       return { ok: true };
     }
     case "qtest_pub": { need(can(M, "qtests_write"), "Нет права на тесты по вопросам"); const qq = await D.prepare("SELECT subj FROM qtests WHERE id = ?").bind(a.qid).first<{ subj: string }>(); need(!!qq && canSubj(M, qq!.subj), "Это не ваш предмет"); await D.prepare("UPDATE qtests SET published = ? WHERE id = ?").bind(a.pub ? 1 : 0, a.qid).run(); return { ok: true }; }
-    case "ocr": need(can(M, "qtests_write"), "Нет права на тесты по вопросам"); return ocr(D, a);
+    case "ocr": need(can(M, "qtests_write"), "Нет права на тесты по вопросам"); return aiJob(D, M, () => ocr(D, a));
+    case "job_get": {
+      const j = await D.prepare("SELECT status, result, error FROM ai_jobs WHERE id = ? AND by_id = ?").bind(String(a.id || ""), M.id).first<{ status: string; result: string | null; error: string | null }>();
+      need(j, "Задача не найдена");
+      if (j!.status === "run") return { ok: true, status: "run" };
+      if (j!.status === "err") fail(400, j!.error || "ИИ не ответил");
+      return { ok: true, status: "done", result: JSON.parse(j!.result || "{}") };
+    }
   }
   switch (t) {
     case "month_pub": { need(can(M, "month_publish"), "Нет права публиковать"); await D.prepare("INSERT INTO months (month, published) VALUES (?, ?) ON CONFLICT(month) DO UPDATE SET published = excluded.published").bind(a.month, a.pub ? 1 : 0).run(); return { ok: true }; }
@@ -494,7 +516,7 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       need(nameKey(String(a.confirm || "")) === nameKey(st!.name), "Для подтверждения впишите имя ученика точно");
       const id = a.id;
       await D.batch(["DELETE FROM scores WHERE student_id = ?", "DELETE FROM score_log WHERE student_id = ?", "DELETE FROM comments WHERE student_id = ?", "DELETE FROM qmarks WHERE student_id = ?",
-        "DELETE FROM topic_scores WHERE student_id = ?", "DELETE FROM lesson_att WHERE student_id = ?", "DELETE FROM ai_notes WHERE student_id = ?", "DELETE FROM parent_kids WHERE student_id = ?", "DELETE FROM file_chunks WHERE file_id IN (SELECT id FROM student_files WHERE student_id = ?)", "DELETE FROM student_files WHERE student_id = ?", "DELETE FROM students WHERE id = ?"].map(q => D.prepare(q).bind(id)));
+        "DELETE FROM topic_scores WHERE student_id = ?", "DELETE FROM lesson_att WHERE student_id = ?", "DELETE FROM ai_notes WHERE student_id = ?", "DELETE FROM parent_kids WHERE student_id = ?", "DELETE FROM student_topics WHERE student_id = ?", "DELETE FROM file_chunks WHERE file_id IN (SELECT id FROM student_files WHERE student_id = ?)", "DELETE FROM student_files WHERE student_id = ?", "DELETE FROM students WHERE id = ?"].map(q => D.prepare(q).bind(id)));
       return { ok: true };
     }
     case "settings": {
@@ -545,7 +567,7 @@ async function importData(D: D1Database, data: any) {
 async function ocr(D: D1Database, a: any) {
   const key = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>())?.value;
   if (!key) fail(400, "ИИ не подключён: администратор должен вставить ключ Gemini в «Настройках».");
-  const model = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>())?.value || "gemini-3.5-flash";
+  const model = await fastModel(D);
   const imgs = (a.images || []).slice(0, 8) as { mime: string; data: string }[];
   need(imgs.length, "Загрузите фото теста");
   const known = (a.known || []).slice(0, 120).map((x: unknown) => String(x).slice(0, 150));
@@ -555,7 +577,7 @@ async function ocr(D: D1Database, a: any) {
 ${known.map((k: string) => "- " + k).join("\n")}
 Ответ строго JSON без пояснений: {"questions":[{"n":1,"topic":"..."}]}`;
   const body = { contents: [{ parts: [...imgs.map(i => ({ inline_data: { mime_type: i.mime, data: i.data } })), { text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0 } };
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key! }, body: JSON.stringify(body) });
+  const r = await geminiFast(D, key!, model, body);
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok) fail(424, "ИИ не ответил: " + (j?.error?.message || r.status));
   const txt = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
@@ -690,12 +712,12 @@ async function planParse(D: D1Database, M: Acc, a: any) {
     need(text.trim(), "ИИ не подключён — вставьте темы текстом, по одной в строке");
     return { ok: true, topics: text.split(/\n/).map(x => x.replace(/^\s*\d+[.)\-]?\s*/, "").trim()).filter(x => x.length >= 2).slice(0, 150), ai: false };
   }
-  const model = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>())?.value || "gemini-3.5-flash";
+  const model = await fastModel(D);
   const prompt = `Это ${imgs.length ? "фото" : "текст"} учебной программы / календарно-тематического плана / оглавления учебника. Предмет: ${String(a.subjName || "").slice(0, 60)}.
 Выпиши список тем уроков по порядку. Правила: одна тема — один пункт; сохраняй язык оригинала (казахский или русский) и формулировку; убери номера, даты, часы, страницы; не придумывай тем, которых нет; разделы-заголовки не включай, если под ними есть темы.
 Ответ строго JSON: {"topics":["...","..."]}` + (text ? "\n\nТекст:\n" + text : "");
   const body = { contents: [{ parts: [...imgs.map(i => ({ inline_data: { mime_type: i.mime, data: i.data } })), { text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.1 } };
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(body) });
+  const r = await geminiFast(D, key, model, body);
   if (r.status === 429) fail(429, "Лимит ИИ на сегодня исчерпан, попробуйте позже.");
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok) fail(424, "ИИ не ответил: " + String(j?.error?.message || r.status).slice(0, 200));
@@ -741,4 +763,33 @@ export async function fileGet(D: D1Database, me: Acc | null, id: string) {
   const rows = (await D.prepare("SELECT data FROM file_chunks WHERE file_id = ? ORDER BY idx").bind(id).all()).results as { data: string }[];
   const bin = Uint8Array.from(atob(rows.map(r => r.data).join("")), c => c.charCodeAt(0));
   return { name: f.name as string, mime: f.mime as string, bin };
+}
+
+// ---------- ИИ в фоне: ответ Gemini может идти дольше 20 секунд, а хостинг обрывает такие запросы.
+// Запрос сразу возвращает номер задачи, а работа продолжается в фоне; браузер забирает результат через job_get.
+async function aiJob(D: D1Database, M: Acc, run: () => Promise<any>) {
+  const id = hex(rnd(12));
+  await D.batch([D.prepare("DELETE FROM ai_jobs WHERE created < datetime('now', '-1 day')"), D.prepare("INSERT INTO ai_jobs (id, by_id) VALUES (?, ?)").bind(id, M.id)]);
+  const work = (async () => {
+    try { const r = await run(); await D.prepare("UPDATE ai_jobs SET status = 'done', result = ? WHERE id = ?").bind(JSON.stringify(r), id).run(); }
+    catch (e: any) { await D.prepare("UPDATE ai_jobs SET status = 'err', error = ? WHERE id = ?").bind(String(e?.message || e).slice(0, 400), id).run(); }
+  })();
+  const { ctx } = await getCloudflareContext({ async: true });
+  ctx.waitUntil(work);
+  return { ok: true, job: id };
+}
+// Быстрая модель для распознавания фото и списков (не нужна глубокая «думающая» модель)
+async function fastModel(D: D1Database) {
+  const m = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_fast_model'").first<{ value: string }>())?.value;
+  return m || "gemini-3.5-flash-lite";
+}
+// если быстрая модель недоступна для ключа — повторяем на основной
+async function geminiFast(D: D1Database, key: string, model: string, body: unknown) {
+  const call = (m: string) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(body) });
+  let r = await call(model);
+  if (r.status === 404 || r.status === 400) {
+    const main = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>())?.value || "gemini-3.5-flash";
+    if (main !== model) { console.log("fast model unavailable, fallback", r.status); r = await call(main); }
+  }
+  return r;
 }

@@ -272,8 +272,8 @@ function subjView(s, k, nav) {
   });
   if (nav.staff && srcs.length) w.append(aiBlock(s, k, srcs[0], ms.map(x => ({month: x, v: s.months[x][i], g: gs(x)})), nav));
   w.append(activityCard(s, k));
-  const pl = (s.plan || []).filter(p => p.subj === k);
-  if (pl.length) w.append(planCard(pl));
+  const pl = (s.plan || []).filter(p => p.subj === k), my = (s.stopics || []).filter(x => x.subj === k);
+  if (pl.length || my.length) w.append(planCard(pl, my));
   const ls = (s.lessons || []).filter(l => l.subj === k);
   if (ls.length) w.append(lessonsCard(s, ls, nav.staff));
   w.append(el('button',{class:'btn sec', style:'margin-top:8px', onclick: () => nav.back()}, '← Все предметы'));
@@ -503,7 +503,7 @@ function uploadFlow(subs) {
   const manual = el('button',{class:'btn sec', onclick: () => { const n = +prompt('Сколько вопросов в тесте?', '20'); if (n >= 3 && n <= 80) { U.topics = Array(n).fill(''); U.step = 2; render(); } }}, 'Ввести темы вручную');
   c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn dark', disabled: U.photos.length ? null : '', onclick: async () => {
     U.step = 1; render();
-    const r = await api('ocr', {images: U.photos.map(p => ({mime:p.mime, data:p.data})), known: topicsFor(U.subj), subjName: SNAME[U.subj]});
+    const r = await runJob('ocr', {images: U.photos.map(p => ({mime:p.mime, data:p.data})), known: topicsFor(U.subj), subjName: SNAME[U.subj]});
     if (r) { U.topics = r.topics; U.step = 2; } else U.step = 0; render();
   }}, '2. Распознать вопросы (ИИ)'), manual));
   if (U.step === 1) c.append(el('p',{class:'muted'},'⏳ ИИ читает фото, находит вопросы и подбирает тему к каждому… (до минуты)'));
@@ -870,6 +870,7 @@ function staffKid(st) {
     lessons: (S.lessons || []).filter(l => l.grp === st.group).map(l => { const mk = (S.marks || []).find(x => x.lesson_id === l.id && x.student_id === st.id);
       return { ...l, was: (l.sids || []).includes(st.id), hwMark: mk ? mk.hw : null, actMark: mk ? mk.act : null, files: (S.files || []).filter(f => f.lesson_id === l.id && f.kind === 'lesson') }; }),
     plan: (S.plan || []).filter(p => p.grp === st.group),
+    stopics: (S.stopics || []).filter(x => x.student_id === st.id),
     comments: (S.comments || []).filter(c => c.student_id === st.id) };
 }
 function lastMonths(s) { const ms = Object.keys(s.months).sort().filter(m => total(s.months[m]) != null); return [ms[ms.length-1], ms[ms.length-2]]; }
@@ -974,7 +975,7 @@ function aiBlock(s, k, src, months, nav) {
     const payload = { sid: s.id, subj: k, refresh, test: src.title, months,
       topics: src.topics.map(t => ({ t: t.t, p: t.p, ok: t.ok, all: t.all, wrong: t.wrong, g: nav.gt(src, t.t) })),
       lib: Object.fromEntries(src.topics.filter(t => t.lib).map(t => [t.t, [t.lib.why || '', t.lib.fix || '', t.lib.fast || '']])) };
-    const r = await api('ai_review', payload); st.loading = false;
+    const r = await runJob('ai_review', payload); st.loading = false;
     if (r) { st.r = r; st.msg = { ru: r.review.parent_message_ru, kz: r.review.parent_message_kz }; st.lang = st.lang || 'ru'; }
     render();
   };
@@ -1155,11 +1156,22 @@ function activityCard(s, subj) {
     lvlBox('Домашние задания', a.hwAvg, a.hwGiven ? `проверено ${a.hwSent} из ${a.hwGiven}` : ''), lvlBox('Работа на уроке', a.actAvg, ''));
   w.append(g); return w;
 }
-function planCard(pl) {
-  const done = pl.filter(p => p.done_at).length, c = el('div',{class:'card'});
-  c.append(el('h2',null,'Программа: пройденные темы'), el('div',{class:'hdr'}, el('b',null, `${done} из ${pl.length}`), el('div',{class:'bar', style:'flex:1'}, el('i',{style:`width:${Math.round(done / pl.length * 100)}%;background:var(--lime)`}))));
-  const lst = el('div',{class:'plist'}); pl.forEach(p => lst.append(el('div',{class:'pi' + (p.done_at ? ' done' : '')}, el('span',{class:'ck'}, p.done_at ? '✓' : ''), el('span',{class:'pt'}, p.title), p.done_at ? el('span',{class:'muted small'}, fmtD(p.done_at.slice(0,10))) : null)));
-  c.append(lst); return c;
+function topicBest(my) { const m = {}; my.forEach(x => { if (!m[x.plan_id] || x.pct > m[x.plan_id].pct) m[x.plan_id] = x; }); return m; }
+function planCard(pl, my) {
+  my = my || []; const best = topicBest(my), c = el('div',{class:'card'});
+  const extra = Object.values(best).filter(x => !pl.some(p => p.id === x.plan_id)).map(x => ({ id: x.plan_id, title: x.title, done_at: null, other: true }));
+  const all = [...pl, ...extra], learned = Object.values(best), full = learned.filter(x => x.pct >= 100).length;
+  const done = pl.filter(p => p.done_at).length;
+  c.append(el('h2',null,'Программа и изученные темы'));
+  if (pl.length) c.append(el('div',{class:'hdr'}, el('span',{class:'small'}, 'Группа прошла:'), el('b',null, `${done} из ${pl.length}`), el('div',{class:'bar', style:'flex:1'}, el('i',{style:`width:${Math.round(done / pl.length * 100)}%;background:var(--lime)`}))));
+  if (learned.length) c.append(el('div',{class:'small', style:'margin-top:4px'}, 'С ребёнком изучено тем: ', el('b',null, learned.length), full < learned.length ? ` (полностью — ${full}, частично — ${learned.length - full})` : ' — все полностью'));
+  const lst = el('div',{class:'plist'});
+  all.forEach(p => { const b = best[p.id]; const pc = b ? b.pct : null;
+    lst.append(el('div',{class:'pi' + (pc >= 100 || (!b && p.done_at) ? ' done' : '')}, el('span',{class:'ck'}, pc >= 100 || (!b && p.done_at) ? '✓' : ''), el('span',{class:'pt'}, p.title, p.other ? el('span',{class:'muted small'},' · доп. тема') : null),
+      pc != null ? el('span',{class:'tpct'}, el('span',{class:'bar', style:'width:70px'}, el('i',{style:`width:${pc}%;background:${pc >= 100 ? 'var(--ok)' : pc >= 50 ? 'var(--warn)' : 'var(--bad)'}`})), el('b',{class:'small'}, pc + '%')) : p.done_at ? el('span',{class:'muted small'}, fmtD(p.done_at.slice(0,10))) : null)); });
+  c.append(lst);
+  if (learned.length) c.append(el('p',{class:'muted small'},'Процент — насколько тема пройдена с ребёнком индивидуально (например, 50% — разобрали половину типов заданий).'));
+  return c;
 }
 async function fileData(f) {
   if (/^image\//.test(f.type) && !/heic|heif/.test(f.type)) { const r = await shrink(f); return { name: f.name.replace(/\.\w+$/, '') + '.jpg', mime: r.mime, data: r.data }; }
@@ -1206,7 +1218,7 @@ function planEditor(subj, group) {
       box.append(ta, el('div',{class:'hdr'}, el('label',{class:'small'}, '📷 Фото программы: ', fi),
         el('button',{class:'btn', style:'margin-left:auto', disabled: planState.busy ? '' : null, onclick: async () => {
           planState.busy = true; render();
-          const r = await api('plan_parse', {subj, subjName: SNAME[subj], text: ta.value, images: photos.map(p => ({mime: p.mime, data: p.data}))});
+          const r = await runJob('plan_parse', {subj, subjName: SNAME[subj], text: ta.value, images: photos.map(p => ({mime: p.mime, data: p.data}))});
           planState.busy = false; if (r) planState.items = r.topics.map(t => ({t, on: true})); render();
         }}, planState.busy ? 'ИИ читает…' : '🤖 Распознать темы')));
     } else {
@@ -1242,12 +1254,14 @@ function lessonEditor(l, kids) {
   c.append(el('div',{class:'hdr', style:'margin:8px 0'}, el('b',null,'Материалы и ДЗ для скачивания:'), ...fs.map(f => [fileLink(f), el('button',{class:'x', onclick: async () => { if (confirm(`Удалить «${f.name}»?`) && await api('file_del', {id: f.id})) await reload('Удалено'); }}, '×')]),
     fi, el('button',{class:'btn sec sm', onclick: () => fi.click()}, '📎 Загрузить файл')), el('p',{class:'muted small', style:'margin:0 0 8px'},'Фото, PDF, Word, Excel до 5 МБ. Родители только скачивают — если ребёнок потерял задание. Оценку за ДЗ ставите здесь в колонке «ДЗ».'));
   // таблица учеников
-  const t = el('table'); t.append(el('tr',null, el('th',null,'Ученик'), el('th',null,'Был'), el('th',null,'Работа на уроке (1–10)'), el('th',null,'ДЗ (1–10)')));
+  const t = el('table'); t.append(el('tr',null, el('th',null,'Ученик'), el('th',null,'Был'), el('th',null,'Работа на уроке (1–10)'), el('th',null,'ДЗ (1–10)'), el('th',null,'Темы с учеником')));
   const sc = (sid, field, val) => { const x = inp({type:'number', min:1, max:10, step:1, value: val ?? '', class:'in sc', style:'width:64px;margin:0'}); const paint = () => { const L = LVL(x.value ? +x.value : null); x.style.borderColor = L ? L[2] : ''; }; paint();
     x.addEventListener('change', async () => { const v = x.value === '' ? null : Math.round(+x.value); if (v != null && (v < 1 || v > 10)) { toast('Оценка от 1 до 10'); return; } if (await api('lesson_mark', {lesson_id: l.id, sid, [field]: v})) { const m = (S.marks || []).find(y => y.lesson_id === l.id && y.student_id === sid); if (m) m[field] = v; else (S.marks = S.marks || []).push({lesson_id: l.id, student_id: sid, hw: field === 'hw' ? v : null, act: field === 'act' ? v : null}); paint(); } }); return x; };
   kids.forEach(s => { const m = (S.marks || []).find(y => y.lesson_id === l.id && y.student_id === s.id) || {};
     const pr = el('input',{type:'checkbox', checked: l.sids.includes(s.id) ? '' : null}); pr.addEventListener('change', async () => { if (await api('lesson_mark', {lesson_id: l.id, sid: s.id, present: pr.checked})) { if (pr.checked) l.sids.push(s.id); else l.sids = l.sids.filter(x => x !== s.id); } });
-    t.append(el('tr',null, el('td',null, s.name), el('td',null, pr), el('td',null, sc(s.id, 'act', m.act)), el('td',null, sc(s.id, 'hw', m.hw)))); });
+    t.append(el('tr',null, el('td',null, s.name), el('td',null, pr), el('td',null, sc(s.id, 'act', m.act)), el('td',null, sc(s.id, 'hw', m.hw)), el('td',null, stopicBtn(l, s))));
+    if (lessonTopicOpen === s.id) t.append(el('tr',{class:'pausing'}, el('td',{colspan:6}, stopicPanel(l, s)))); });
+  if (l.plan_id) c.append(el('div',{class:'hdr', style:'margin:6px 0'}, el('span',{class:'small'}, 'Тема урока из программы — отметить всем присутствующим:'), ...[50, 100].map(v => el('button',{class:'btn sec sm', onclick: async () => { const sids = kids.filter(x => l.sids.includes(x.id)).map(x => x.id); if (!sids.length) return toast('Никто не отмечен присутствующим'); if (await api('stopic_set', {lesson_id: l.id, plan_id: l.plan_id, sids, pct: v})) await reload(`Тема урока: ${v}% для ${sids.length} уч.`); }}, v + '%'))));
   c.append(el('div',{class:'tw'}, t), el('p',{class:'muted small'},'Шкала для всех учителей: 1–4 низкий, 5–7 средний, 8–10 высокий уровень. Сохраняется само.'));
   return c;
 }
@@ -1381,6 +1395,51 @@ function scheduleTab() {
   }
   if (!schState.preview) W.append(S.schedule ? scheduleCard(S.schedule, null) : el('div',{class:'card'}, el('p',{class:'muted'}, ed ? 'Расписание ещё не загружено.' : 'Администратор ещё не загрузил расписание.')));
   return W;
+}
+
+// ================= ИИ в фоне и темы каждого ученика =================
+async function runJob(action, payload) {
+  const r = await api(action, payload); if (!r || !r.job) return r;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 120000) {
+    await new Promise(res => setTimeout(res, 2000));
+    const j = await api('job_get', { id: r.job }); if (!j) return null;
+    if (j.status === 'done') return j.result;
+  }
+  toast('ИИ отвечает слишком долго — попробуйте ещё раз'); return null;
+}
+let lessonTopicOpen = null;
+const PCTS = [25, 50, 75, 100];
+function stopicBtn(l, s) {
+  const n = (S.stopics || []).filter(x => x.lesson_id === l.id && x.student_id === s.id).length;
+  return el('button',{class:'btn sm ' + (n ? '' : 'sec'), onclick: () => { lessonTopicOpen = lessonTopicOpen === s.id ? null : s.id; render(); }}, n ? `Темы: ${n}` : '＋ Темы');
+}
+function stopicPanel(l, s) {
+  const box = el('div',{class:'stp'});
+  const mine = (S.stopics || []).filter(x => x.student_id === s.id && x.subj === l.subj);
+  const here = Object.fromEntries(mine.filter(x => x.lesson_id === l.id).map(x => [x.plan_id, x.pct]));
+  const before = {}; mine.filter(x => x.lesson_id !== l.id).forEach(x => { before[x.plan_id] = Math.max(before[x.plan_id] || 0, x.pct); });
+  const grpPlan = (S.plan || []).filter(p => p.subj === l.subj && p.grp === l.grp);
+  const extra = (S.plan || []).filter(p => p.subj === l.subj && p.grp !== l.grp && (here[p.id] || before[p.id]));
+  const set = async (pid, v) => { if (await api('stopic_set', {lesson_id: l.id, sid: s.id, plan_id: pid, pct: v})) await reload(v ? `${s.name}: ${v}%` : 'Снято'); };
+  box.append(el('div',{class:'hdr'}, el('b',null, `${s.name} — какие темы прошли на этом уроке`), el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { lessonTopicOpen = null; render(); }}, 'Готово')),
+    el('p',{class:'muted small', style:'margin:4px 0 8px'},'Нажмите процент у темы: 100% — тема пройдена полностью, 50% — разобрали половину (напр. 3–4 варианта из 8). Можно отметить несколько тем, в том числе пропущенные ранее или из другой программы.'));
+  const row = p => { const cur = here[p.id] || null, prev = before[p.id];
+    return el('div',{class:'stpr' + (cur ? ' on' : '')}, el('span',{class:'pt'}, p.title, p.grp !== l.grp ? el('span',{class:'muted small'}, ` · ${p.grp}`) : null, prev ? el('span',{class:'muted small'}, ` · ранее ${prev}%`) : null),
+      el('span',{class:'chips'}, ...PCTS.map(v => el('button',{class:'chip ' + (cur === v ? 'sel' : ''), onclick: () => set(p.id, cur === v ? null : v)}, v + '%')))); };
+  if (!grpPlan.length && !extra.length) box.append(el('p',{class:'muted small'},'В программе группы пока нет тем — добавьте тему ниже или заполните «Программу» внизу страницы.'));
+  [...grpPlan.filter(p => !p.done_at || here[p.id]), ...grpPlan.filter(p => p.done_at && !here[p.id]), ...extra].forEach(p => box.append(row(p)));
+  // другая тема: из программы других групп этого предмета или новая
+  const opts = () => (S.plan || []).filter(p => p.subj === l.subj && !grpPlan.some(g => g.id === p.id)).map(p => ({ v: p.title, hint: p.grp }));
+  const cb = combo({ placeholder:'Другая тема — из программы других групп или новая', options: opts, newLabel: v => `＋ Новая тема «${v}» в программу ${l.grp}`, style:'flex:1;min-width:240px',
+    onPick: async (v, isNew) => {
+      const same = (S.plan || []).filter(p => p.subj === l.subj && normQ(p.title) === normQ(v));
+      let pid = (same.find(p => p.grp === l.grp) || same[0] || {}).id;
+      if (!pid) { const r = await api('plan_add', {subj: l.subj, group: l.grp, topics: [v]}); if (!r) return; pid = (r.ids || [])[0]; }
+      if (pid && await api('stopic_set', {lesson_id: l.id, sid: s.id, plan_id: pid, pct: 100})) await reload(`Добавлено: ${v} — 100%`);
+    } });
+  box.append(el('div',{class:'hdr', style:'margin-top:8px'}, cb));
+  return box;
 }
 load();
 })();
