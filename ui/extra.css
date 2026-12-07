@@ -55,3 +55,11 @@ body:has(.demopanel:not(.min)) #app{padding-bottom:260px}
 button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--lime);outline-offset:2px}
 .leave td{background:#FFF7F6}
 .paused td{opacity:.75}.pausing td{background:#F6F6F2}
+.grid.g4{grid-template-columns:repeat(3,1fr)}
+.plist{display:grid;gap:2px;margin-top:8px}.plist .pi{display:flex;gap:8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--line);cursor:pointer}.plist .pi .pt{flex:1}.plist .pi.done .pt{color:var(--g)}
+.plist .ck{width:20px;height:20px;border-radius:6px;border:2px solid var(--line);display:inline-flex;align-items:center;justify-content:center;font-weight:700;color:#fff;flex:none}.plist .done .ck{background:var(--ok);border-color:var(--ok)}
+.x{background:transparent;border:0;color:var(--g);cursor:pointer;font-size:16px;padding:0 4px}.x:hover{color:var(--bad)}
+.lrow{border-top:1px solid var(--line);padding:10px 0}.lrow:first-of-type{border-top:0}.hwbox{background:#F6F6F2;border-radius:10px;padding:8px 12px;margin-top:6px;font-size:14px}
+.flist{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.flink{display:inline-block;background:#fff;border:1px solid var(--line);border-radius:8px;padding:3px 8px;font-size:13px;color:inherit;text-decoration:none;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.flink:hover{border-color:var(--lime)}
+.pbox{background:#F6F6F2;border-radius:12px;padding:10px 12px;margin:8px 0}
+@media(max-width:600px){.grid.g4{grid-template-columns:repeat(3,1fr);gap:6px}}

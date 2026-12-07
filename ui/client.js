@@ -209,6 +209,7 @@ function parentView(s) {
   const w = el('div',{class:'wrap narrow'}); const first = s.name.split(' ')[0];
   w.append(el('h1',null,s.name), el('p',{class:'muted'}, `Группа ${s.group} · Zerdeli, Гагарина 93`));
   w.append(heroCard(s, mm => ((S.groupAvg || []).find(x => x.group === grpOf(s, mm) && x.month === mm) || {}).avg ?? null));
+  w.append(activityCard(s, null));
   // предметы
   w.append(el('h2',{style:'margin:22px 0 4px'},'Предметы'), el('p',{class:'muted small', style:'margin:0 0 10px'},'Нажмите на предмет — внутри результаты по темам и советы.'));
   w.append(subjGrid(s, k => { pSubj = k; pOpen = null; render(); scrollTo({top:0}); }));
@@ -268,16 +269,11 @@ function subjView(s, k, nav) {
     w.append(c);
   });
   if (nav.staff && srcs.length) w.append(aiBlock(s, k, srcs[0], ms.map(x => ({month: x, v: s.months[x][i], g: gs(x)})), nav));
-  const ls = s.lessons.filter(l => l.subj === k);
-  if (ls.length) {
-    const c = el('div',{class:'card'}); c.append(el('h2',null,'Что прошли на уроках'));
-    const miss = ls.filter(l => !l.was);
-    if (miss.length) c.append(el('div',{class:'demo'}, `Пропущено тем: ${miss.length}. Пропущенная тема чаще всего и становится пробелом — попросите материал у учителя.`));
-    ls.slice(0, 30).forEach(l => c.append(el('div',{class:'row'}, el('span',{class:'muted small', style:'width:78px;flex:none'}, fmtD(l.date)),
-      el('div',{style:'flex:1'}, el('b',null,l.topic), l.hw ? el('div',{class:'muted small'}, 'Дома: ' + l.hw) : null),
-      l.was ? el('span',{class:'pill p-ok'},'был(а)') : el('span',{class:'pill p-bad'},'пропустил(а)'))));
-    w.append(c);
-  }
+  w.append(activityCard(s, k));
+  const pl = (s.plan || []).filter(p => p.subj === k);
+  if (pl.length) w.append(planCard(pl));
+  const ls = (s.lessons || []).filter(l => l.subj === k);
+  if (ls.length) w.append(lessonsCard(s, ls, nav.staff));
   w.append(el('button',{class:'btn sec', style:'margin-top:8px', onclick: () => nav.back()}, '← Все предметы'));
   return w;
 }
@@ -405,7 +401,7 @@ function lessonsTab(kids) {
   const f = el('div',{class:'card'}); f.append(el('h2',null,'Отметить пройденную тему'), el('p',{class:'muted small'},'Галочка — ребёнок был на уроке. Без галочки — пропустил: родитель увидит, какую тему нужно догнать.'));
   const ss = el('select',{class:'in', style:'width:auto', onchange: e => { lState.subj = e.target.value; render(); }}); subs.forEach(k => ss.append(el('option',{value:k, selected: k === lState.subj ? '' : null}, SNAME[k])));
   const dt = inp({type:'date', value: today, style:'width:auto'});
-  const dl = el('datalist',{id:'tl'}); topicsFor(lState.subj).forEach(x => dl.append(el('option',{value:x})));
+  const dl = el('datalist',{id:'tl'}); const plt = (S.plan || []).filter(p => p.subj === lState.subj && p.grp === tState.group); [...plt.filter(p => !p.done_at).map(p => p.title), ...topicsFor(lState.subj)].filter((x, i, a) => a.indexOf(x) === i).forEach(x => dl.append(el('option',{value:x})));
   const tp = inp({type:'text', list:'tl', placeholder:'Тема урока (выберите из списка или впишите)', style:'flex:1;min-width:240px'});
   f.append(el('div',{class:'hdr'}, ss, dt, tp, dl));
   const all = el('input',{type:'checkbox', checked:''}); const boxes = kids.map(s => ({s, cb: el('input',{type:'checkbox', checked:''})}));
@@ -415,18 +411,21 @@ function lessonsTab(kids) {
   const hw = inp({type:'text', placeholder:'Домашнее задание (необязательно)'}); const vis = el('input',{type:'checkbox', checked:''});
   f.append(hw, el('div',{class:'hdr'}, el('label',{style:'display:flex;gap:6px;align-items:center'}, vis, 'Показать родителям'), el('button',{class:'btn', style:'margin-left:auto', onclick: async () => {
     const sids = boxes.filter(b => b.cb.checked).map(b => b.s.id);
-    if (await api('lesson_add', {date: dt.value, subj: lState.subj, group: tState.group, topic: tp.value, sids, hw: hw.value, vis: vis.checked})) await reload(`Тема сохранена: были ${sids.length}, пропустили ${kids.length - sids.length}`);
+    const r = await api('lesson_add', {date: dt.value, subj: lState.subj, group: tState.group, topic: tp.value, sids, hw: hw.value, vis: vis.checked}); if (r) { lessonOpen = r.id || null; } if (r) await reload(`Тема сохранена: были ${sids.length}, пропустили ${kids.length - sids.length}`);
   }}, 'Сохранить тему')));
   W.append(f);
   const ls = S.lessons.filter(l => l.grp === tState.group && subs.includes(l.subj));
+  const lo = lessonOpen && ls.find(l => l.id === lessonOpen); if (lo) W.append(lessonEditor(lo, kids));
   const j = el('div',{class:'card'}); j.append(el('h2',null,`Журнал тем: ${tState.group}`));
   if (!ls.length) j.append(el('p',{class:'muted'},'Пока ни одной темы.'));
   else { const tb = el('table'); tb.append(el('tr',null, el('th',null,'Дата'), el('th',null,'Предмет'), el('th',null,'Тема'), el('th',{class:'n'},'Были'), el('th',null,'Пропустили'), el('th',null,'ДЗ'), el('th',null,'')));
     ls.forEach(l => { const miss = kids.filter(s => !l.sids.includes(s.id)); tb.append(el('tr',null, el('td',null,fmtD(l.date)), el('td',null,SNAME[l.subj]), el('td',null, el('b',null,l.topic), l.vis ? null : el('span',{class:'pill p-g', style:'margin-left:6px'},'скрыто')), el('td',{class:'n'}, `${kids.length - miss.length}/${kids.length}`), el('td',null, miss.length ? miss.map(s => s.name.split(' ')[0]).join(', ') : '—'), el('td',{class:'small'}, l.hw || '—'),
-      el('td',null, (l.author_id === S.me.id || S.me.owner || can('staff_manage')) ? el('button',{class:'btn sec sm', onclick: async () => { if (confirm('Удалить запись о теме?') && await api('lesson_del', {id: l.id})) await reload('Удалено'); }}, '×') : null))); });
+      el('td',{style:'white-space:nowrap'}, el('button',{class:'btn sm', onclick: () => { lessonOpen = l.id; render(); scrollTo({top:0}); }}, '✎ Оценки и ДЗ' + ((S.files || []).some(f => f.lesson_id === l.id && f.kind === 'submission') ? ' •' : '')), ' ', (l.author_id === S.me.id || S.me.owner || can('staff_manage')) ? el('button',{class:'btn sec sm', onclick: async () => { if (confirm('Удалить запись о теме?') && await api('lesson_del', {id: l.id})) await reload('Удалено'); }}, '×') : null))); });
     j.append(el('div',{class:'tw'}, tb)); }
   W.append(j);
   const gap = kids.map(s => ({s, miss: ls.filter(l => !l.sids.includes(s.id))})).filter(x => x.miss.length);
+  W.append(planEditor(lState.subj, tState.group));
+  W.append(groupActivity(kids, subs));
   if (gap.length) { const g = el('div',{class:'card'}); g.append(el('h2',null,'Кому догнать темы'), el('p',{class:'muted small'},'Дети пропустили эти уроки. Дайте материал или разберите на консультации — иначе тема станет пробелом.'));
     gap.forEach(({s, miss}) => g.append(el('div',{class:'row', style:'display:block'}, el('b',null,s.name), ': ', miss.map(l => `${l.topic} (${SNAME[l.subj]}, ${fmtD(l.date)})`).join('; ')))); W.append(g); }
   return W;
@@ -819,7 +818,9 @@ function staffKid(st) {
   return { ...st, months,
     qtests: (S.qtests || []).filter(q => q.marks && q.marks[st.id]).map(q => ({ id: q.id, subj: q.subj, title: q.title, month: q.month, topics: q.topics, fix: q.fix, marks: q.marks[st.id] })),
     topicScores: (S.topicScores || []).filter(t => t.student_id === st.id),
-    lessons: (S.lessons || []).filter(l => l.grp === st.group).map(l => ({ ...l, was: (l.sids || []).includes(st.id) })),
+    lessons: (S.lessons || []).filter(l => l.grp === st.group).map(l => { const mk = (S.marks || []).find(x => x.lesson_id === l.id && x.student_id === st.id);
+      return { ...l, was: (l.sids || []).includes(st.id), hwMark: mk ? mk.hw : null, actMark: mk ? mk.act : null, files: (S.files || []).filter(f => f.lesson_id === l.id && f.kind === 'lesson'), subs: (S.files || []).filter(f => f.lesson_id === l.id && f.kind === 'submission' && f.student_id === st.id) }; }),
+    plan: (S.plan || []).filter(p => p.grp === st.group),
     comments: (S.comments || []).filter(c => c.student_id === st.id) };
 }
 function lastMonths(s) { const ms = Object.keys(s.months).sort().filter(m => total(s.months[m]) != null); return [ms[ms.length-1], ms[ms.length-2]]; }
@@ -897,6 +898,7 @@ function cardDash(s) {
     z.z === 'pause' ? el('div',{style:'margin-top:8px'}, `На паузе: ${s.pauseReason || ''}${s.pausedAt ? ' · с ' + fmtD(s.pausedAt.slice(0,10)) : ''}`) : z.reasons.length && z.z !== 'green' ? el('div',{style:'margin-top:8px'}, `Почему ${z.z === 'red' ? 'красная' : 'жёлтая'}: ${z.reasons.join('; ')}`) : el('div',{class:'muted', style:'margin-top:8px'}, z.z === 'green' ? 'Провалов по предметам нет.' : ''),
     el('button',{class:'btn', style:'margin-top:12px', onclick: () => goCards({view: 'subjects'})}, '📚 Предметы и темы →')));
   w.append(heroCard(s, mm => grpAvg(s.group, mm)));
+  w.append(activityCard(s, null));
   // комментарии
   const c = el('div',{class:'card'}); c.append(el('h2',null,'Комментарии'));
   if (can('comments_write')) {
@@ -1075,6 +1077,148 @@ function churnTab() {
       el('td',null, x.left_called === 'yes' ? '✓ был' : x.left_called === 'no' ? el('span',{class:'pill p-bad'},'не было') : '—'), el('td',{class:'small'}, x.left_reason || '—'))); });
   W.append(el('div',{class:'card'}, el('h2',null,'Все выбывшие'), el('div',{class:'tw'}, t2)));
   return W;
+}
+
+// ================= ЖУРНАЛ: 10-балльная шкала, активность, программа, ДЗ =================
+// Шкала для всех учителей: 1–4 низкий, 5–7 средний, 8–10 высокий
+const LVL = v => v == null ? null : v <= 4 ? ['низкий', 'p-bad', 'var(--bad)'] : v <= 7 ? ['средний', 'p-warn', 'var(--warn)'] : ['высокий', 'p-ok', 'var(--ok)'];
+const avg1 = xs => xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length * 10) / 10 : null;
+function activityOf(s, subj) {
+  const ls = (s.lessons || []).filter(l => !subj || l.subj === subj);
+  const present = ls.filter(l => l.was).length, hwLs = ls.filter(l => l.hw || (l.files && l.files.length));
+  const hw = ls.map(l => l.hwMark).filter(x => x != null), act = ls.map(l => l.actMark).filter(x => x != null);
+  return { n: ls.length, present, missed: ls.length - present, att: ls.length ? Math.round(present / ls.length * 100) : null,
+    hwAvg: avg1(hw), actAvg: avg1(act), hwGiven: hwLs.length, hwSent: hwLs.filter(l => (l.subs || []).length || l.hwMark != null).length };
+}
+function lvlBox(label, v, sub) {
+  const L = LVL(v);
+  return el('div',{class:'card kpi'}, el('div',{class:'l'}, label), el('div',{class:'v', style: L ? `color:${L[2]}` : ''}, v ?? '—', v != null ? el('span',{class:'muted', style:'font-size:14px'},' / 10') : null),
+    el('div',{class:'s'}, L ? el('span',{class:'pill ' + L[1]}, L[0] + ' уровень') : null, sub ? el('span',{class:'muted small', style:'margin-left:6px'}, sub) : null));
+}
+function activityCard(s, subj) {
+  const a = activityOf(s, subj); const w = el('div');
+  w.append(el('h2',{style:'margin:20px 0 4px'}, subj ? 'Активность по предмету' : 'Активность на уроках'),
+    el('p',{class:'muted small', style:'margin:0 0 8px'}, a.n ? 'Оценки учителей по 10-балльной шкале: 1–4 низкий, 5–7 средний, 8–10 высокий уровень.' : 'Появится, когда учителя начнут отмечать уроки.'));
+  if (!a.n) return w;
+  const g = el('div',{class:'grid g4 k3s'});
+  g.append(el('div',{class:'card kpi'}, el('div',{class:'l'},'Посещаемость'), el('div',{class:'v', style:`color:${a.att >= 90 ? 'var(--ok)' : a.att >= 75 ? 'var(--warn)' : 'var(--bad)'}`}, a.att + '%'), el('div',{class:'s'}, `был(а) ${a.present} из ${a.n}` + (a.missed ? ` · пропусков ${a.missed}` : ''))),
+    lvlBox('Домашние задания', a.hwAvg, a.hwGiven ? `сдано ${a.hwSent} из ${a.hwGiven}` : ''), lvlBox('Работа на уроке', a.actAvg, ''));
+  w.append(g); return w;
+}
+function planCard(pl) {
+  const done = pl.filter(p => p.done_at).length, c = el('div',{class:'card'});
+  c.append(el('h2',null,'Программа: пройденные темы'), el('div',{class:'hdr'}, el('b',null, `${done} из ${pl.length}`), el('div',{class:'bar', style:'flex:1'}, el('i',{style:`width:${Math.round(done / pl.length * 100)}%;background:var(--lime)`}))));
+  const lst = el('div',{class:'plist'}); pl.forEach(p => lst.append(el('div',{class:'pi' + (p.done_at ? ' done' : '')}, el('span',{class:'ck'}, p.done_at ? '✓' : ''), el('span',{class:'pt'}, p.title), p.done_at ? el('span',{class:'muted small'}, fmtD(p.done_at.slice(0,10))) : null)));
+  c.append(lst); return c;
+}
+async function fileData(f) {
+  if (/^image\//.test(f.type) && !/heic|heif/.test(f.type)) { const r = await shrink(f); return { name: f.name.replace(/\.\w+$/, '') + '.jpg', mime: r.mime, data: r.data }; }
+  if (f.size > 5 * 1024 * 1024) throw new Error('Файл больше 5 МБ');
+  const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(f); });
+  return { name: f.name, mime: f.type || 'application/octet-stream', data };
+}
+const fileUrl = (id, dl) => `${BASE}/api?file=${id}${dl ? '&dl=1' : ''}`;
+const fileLink = f => el('a',{class:'flink', href: fileUrl(f.id), target:'_blank', rel:'noopener'}, (/^image\//.test(f.mime) ? '🖼 ' : '📄 ') + f.name);
+function lessonsCard(s, ls, staff) {
+  const c = el('div',{class:'card'}); c.append(el('h2',null,'Уроки и домашние задания'));
+  const miss = ls.filter(l => !l.was);
+  if (miss.length) c.append(el('div',{class:'demo'}, `Пропущено уроков: ${miss.length}. Пропущенная тема чаще всего и становится пробелом — материалы урока можно скачать ниже.`));
+  ls.slice(0, 40).forEach(l => {
+    const row = el('div',{class:'lrow'});
+    row.append(el('div',{class:'hdr'}, el('span',{class:'muted small', style:'width:78px'}, fmtD(l.date)), el('b',{style:'flex:1'}, l.topic),
+      l.was ? el('span',{class:'pill p-ok'},'был(а)') : el('span',{class:'pill p-bad'},'пропустил(а)'),
+      l.actMark != null ? el('span',{class:'pill ' + LVL(l.actMark)[1], title:'Работа на уроке'}, `урок ${l.actMark}`) : null,
+      l.hwMark != null ? el('span',{class:'pill ' + LVL(l.hwMark)[1], title:'Домашнее задание'}, `ДЗ ${l.hwMark}`) : null));
+    if (l.hw || (l.files || []).length) {
+      const h = el('div',{class:'hwbox'});
+      if (l.hw) h.append(el('div',null, el('b',null,'Дома: '), l.hw));
+      if ((l.files || []).length) h.append(el('div',{class:'flist'}, ...l.files.map(fileLink)));
+      const subs = l.subs || [];
+      if (subs.length) h.append(el('div',{class:'small', style:'margin-top:4px'}, el('b',null,'Сдано: '), ...subs.map(f => [fileLink(f), !staff ? el('button',{class:'x', title:'Удалить', onclick: async () => { if (confirm(`Удалить «${f.name}»?`) && await api('sub_del', {id: f.id})) await reload('Удалено'); }}, '×') : null, ' '])));
+      if (!staff && l.hwMark == null) {
+        const fi = el('input',{type:'file', multiple:'', accept:'image/*,.pdf,.doc,.docx', style:'display:none'});
+        fi.addEventListener('change', async () => { const fs = [...fi.files].slice(0, 10); if (!fs.length) return; toast('Загружаем…');
+          let ok = 0; for (const f of fs) { try { const d = await fileData(f); if (await api('sub_upload', {lesson_id: l.id, sid: s.id, ...d})) ok++; } catch (e) { toast(String(e.message || e)); } }
+          await reload(`Сдано файлов: ${ok}. Учитель увидит их в журнале.`); });
+        h.append(fi, el('button',{class:'btn sm', style:'margin-top:6px', onclick: () => fi.click()}, subs.length ? '＋ Добавить ещё фото' : '📎 Сдать ДЗ (фото или файл)'));
+      }
+      row.append(h);
+    }
+    c.append(row);
+  });
+  return c;
+}
+// ---------- учитель: программа тем группы
+let planState = { add: false, items: null, busy: false };
+function planEditor(subj, group) {
+  const pl = (S.plan || []).filter(p => p.subj === subj && p.grp === group);
+  const c = el('div',{class:'card'}); const done = pl.filter(p => p.done_at).length;
+  c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, `Программа: ${SNAME[subj]} · ${group}`), pl.length ? el('span',{class:'pill p-g'}, `пройдено ${done} из ${pl.length}`) : null,
+    el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { planState = { add: !planState.add, items: null, busy: false }; render(); }}, planState.add ? 'Закрыть' : '＋ Добавить темы')));
+  c.append(el('p',{class:'muted small', style:'margin:6px 0'},'Галочка — тема пройдена. Родитель видит программу и прогресс. Когда сохраняете урок с темой из программы, галочка ставится сама.'));
+  if (planState.add) {
+    const box = el('div',{class:'pbox'});
+    if (!planState.items) {
+      const ta = el('textarea',{class:'in', rows:5, placeholder:'Вставьте список тем (из КТП, оглавления учебника, WhatsApp) — каждая с новой строки.\nИли загрузите фото страницы программы ниже.'});
+      const fi = el('input',{type:'file', accept:'image/*', multiple:''}); const photos = [];
+      fi.addEventListener('change', async () => { for (const f of [...fi.files].slice(0, 6)) photos.push(await shrink(f)); toast(`Фото: ${photos.length}`); });
+      box.append(ta, el('div',{class:'hdr'}, el('label',{class:'small'}, '📷 Фото программы: ', fi),
+        el('button',{class:'btn', style:'margin-left:auto', disabled: planState.busy ? '' : null, onclick: async () => {
+          planState.busy = true; render();
+          const r = await api('plan_parse', {subj, subjName: SNAME[subj], text: ta.value, images: photos.map(p => ({mime: p.mime, data: p.data}))});
+          planState.busy = false; if (r) planState.items = r.topics.map(t => ({t, on: true})); render();
+        }}, planState.busy ? 'ИИ читает…' : '🤖 Распознать темы')));
+    } else {
+      box.append(el('p',{class:'small'}, el('b',null, `Найдено тем: ${planState.items.length}.`), ' Проверьте, исправьте текст, снимите лишние галочки — и добавьте в программу.'));
+      planState.items.forEach((it, n) => { const cb = el('input',{type:'checkbox', checked: it.on ? '' : null}); cb.addEventListener('change', () => it.on = cb.checked);
+        const t = inp({type:'text', value: it.t, style:'flex:1;margin:0;padding:4px 8px'}); t.addEventListener('input', () => it.t = t.value);
+        box.append(el('div',{class:'hdr', style:'margin:4px 0'}, el('span',{class:'muted small', style:'width:24px'}, n + 1), cb, t)); });
+      box.append(el('div',{class:'hdr', style:'margin-top:8px'}, el('button',{class:'btn sec', onclick: () => { planState.items = null; render(); }}, '← Назад'),
+        el('button',{class:'btn', style:'margin-left:auto', onclick: async () => { const tp = planState.items.filter(x => x.on && x.t.trim()).map(x => x.t.trim()); if (await api('plan_add', {subj, group, topics: tp})) { planState = { add: false, items: null, busy: false }; await reload(`Добавлено тем: ${tp.length}`); } }}, '＋ Добавить в программу')));
+    }
+    c.append(box);
+  }
+  if (pl.length) {
+    const lst = el('div',{class:'plist'});
+    pl.forEach(p => { const cb = el('input',{type:'checkbox', checked: p.done_at ? '' : null});
+      cb.addEventListener('change', async () => { if (await api('plan_set', {id: p.id, done: cb.checked})) await reload(cb.checked ? 'Тема пройдена' : 'Отметка снята'); });
+      lst.append(el('label',{class:'pi' + (p.done_at ? ' done' : '')}, cb, el('span',{class:'pt'}, p.title), p.done_at ? el('span',{class:'muted small'}, fmtD(p.done_at.slice(0,10))) : null,
+        el('button',{class:'x', title:'Удалить тему из программы', onclick: async e => { e.preventDefault(); if (confirm(`Удалить тему «${p.title}» из программы?`) && await api('plan_set', {id: p.id, del: true})) await reload('Удалено'); }}, '×'))); });
+    c.append(lst);
+  } else if (!planState.add) c.append(el('p',{class:'muted'},'Программа пока пустая. Нажмите «＋ Добавить темы» — можно вставить текст или сфотографировать КТП, ИИ разобьёт на темы.'));
+  return c;
+}
+// ---------- учитель: урок — посещение, оценки 1–10, файлы, сданные работы
+let lessonOpen = null;
+function lessonEditor(l, kids) {
+  const c = el('div',{class:'card', style:'border-color:var(--lime)'});
+  c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, `${fmtD(l.date)} · ${SNAME[l.subj]} · ${l.topic}`), el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { lessonOpen = null; render(); }}, 'Закрыть')));
+  if (l.hw) c.append(el('p',null, el('b',null,'ДЗ: '), l.hw));
+  // материалы
+  const fs = (S.files || []).filter(f => f.lesson_id === l.id && f.kind === 'lesson');
+  const fi = el('input',{type:'file', multiple:'', style:'display:none'});
+  fi.addEventListener('change', async () => { let ok = 0; toast('Загружаем…'); for (const f of [...fi.files].slice(0, 10)) { try { const d = await fileData(f); if (await api('file_upload', {kind:'lesson', lesson_id: l.id, ...d})) ok++; } catch (e) { toast(String(e.message || e)); } } await reload(`Загружено файлов: ${ok}`); });
+  c.append(el('div',{class:'hdr', style:'margin:8px 0'}, el('b',null,'Материалы и ДЗ для скачивания:'), ...fs.map(f => [fileLink(f), el('button',{class:'x', onclick: async () => { if (confirm(`Удалить «${f.name}»?`) && await api('file_del', {id: f.id})) await reload('Удалено'); }}, '×')]),
+    fi, el('button',{class:'btn sec sm', onclick: () => fi.click()}, '📎 Загрузить файл')), el('p',{class:'muted small', style:'margin:0 0 8px'},'Фото, PDF, Word, Excel до 5 МБ. Родители скачают, если ребёнок потерял задание.'));
+  // таблица учеников
+  const t = el('table'); t.append(el('tr',null, el('th',null,'Ученик'), el('th',null,'Был'), el('th',null,'Работа на уроке (1–10)'), el('th',null,'ДЗ (1–10)'), el('th',null,'Сдал ДЗ')));
+  const sc = (sid, field, val) => { const x = inp({type:'number', min:1, max:10, step:1, value: val ?? '', class:'in sc', style:'width:64px;margin:0'}); const paint = () => { const L = LVL(x.value ? +x.value : null); x.style.borderColor = L ? L[2] : ''; }; paint();
+    x.addEventListener('change', async () => { const v = x.value === '' ? null : Math.round(+x.value); if (v != null && (v < 1 || v > 10)) { toast('Оценка от 1 до 10'); return; } if (await api('lesson_mark', {lesson_id: l.id, sid, [field]: v})) { const m = (S.marks || []).find(y => y.lesson_id === l.id && y.student_id === sid); if (m) m[field] = v; else (S.marks = S.marks || []).push({lesson_id: l.id, student_id: sid, hw: field === 'hw' ? v : null, act: field === 'act' ? v : null}); paint(); } }); return x; };
+  kids.forEach(s => { const m = (S.marks || []).find(y => y.lesson_id === l.id && y.student_id === s.id) || {}; const subs = (S.files || []).filter(f => f.lesson_id === l.id && f.kind === 'submission' && f.student_id === s.id);
+    const pr = el('input',{type:'checkbox', checked: l.sids.includes(s.id) ? '' : null}); pr.addEventListener('change', async () => { if (await api('lesson_mark', {lesson_id: l.id, sid: s.id, present: pr.checked})) { if (pr.checked) l.sids.push(s.id); else l.sids = l.sids.filter(x => x !== s.id); } });
+    t.append(el('tr',null, el('td',null, s.name), el('td',null, pr), el('td',null, sc(s.id, 'act', m.act)), el('td',null, sc(s.id, 'hw', m.hw)), el('td',{class:'small'}, subs.length ? subs.map(f => [fileLink(f), ' ']) : el('span',{class:'muted'},'—')))); });
+  c.append(el('div',{class:'tw'}, t), el('p',{class:'muted small'},'Шкала для всех учителей: 1–4 низкий, 5–7 средний, 8–10 высокий уровень. Сохраняется само.'));
+  return c;
+}
+function groupActivity(kids, subs) {
+  const c = el('div',{class:'card'}); c.append(el('h2',null,'Статистика группы'), el('p',{class:'muted small'},'По вашим предметам: посещаемость, домашние задания и работа на уроке (средний балл из 10).'));
+  const t = el('table'); t.append(el('tr',null, el('th',null,'Ученик'), el('th',{class:'n'},'Посещ.'), el('th',{class:'n'},'Пропуски'), el('th',{class:'n'},'ДЗ сдано'), el('th',{class:'n'},'ДЗ ср.'), el('th',{class:'n'},'Урок ср.'), el('th',null,'Уровень')));
+  const rows = kids.map(s => { const k = staffKid(s); k.lessons = k.lessons.filter(l => subs.includes(l.subj)); return { s, a: activityOf(k, null) }; });
+  const all = []; rows.forEach(({s, a}) => { const ov = avg1([a.hwAvg, a.actAvg].filter(x => x != null)); all.push(ov); const L = LVL(ov);
+    t.append(el('tr',null, el('td',null, s.name), el('td',{class:'n'}, a.att != null ? a.att + '%' : '—'), el('td',{class:'n'}, a.missed || '—'), el('td',{class:'n'}, a.hwGiven ? `${a.hwSent}/${a.hwGiven}` : '—'),
+      el('td',{class:'n'}, a.hwAvg ?? '—'), el('td',{class:'n'}, a.actAvg ?? '—'), el('td',null, L ? el('span',{class:'pill ' + L[1]}, L[0]) : '—'))); });
+  const ga = avg1(all.filter(x => x != null)); c.append(el('div',{class:'tw'}, t), ga != null ? el('p',null, 'Средний уровень группы: ', el('b',null, ga), ' / 10 ', el('span',{class:'pill ' + LVL(ga)[1]}, LVL(ga)[0])) : null);
+  return c;
 }
 load();
 })();
