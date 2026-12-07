@@ -401,9 +401,10 @@ function lessonsTab(kids) {
   const f = el('div',{class:'card'}); f.append(el('h2',null,'Отметить пройденную тему'), el('p',{class:'muted small'},'Галочка — ребёнок был на уроке. Без галочки — пропустил: родитель увидит, какую тему нужно догнать.'));
   const ss = el('select',{class:'in', style:'width:auto', onchange: e => { lState.subj = e.target.value; render(); }}); subs.forEach(k => ss.append(el('option',{value:k, selected: k === lState.subj ? '' : null}, SNAME[k])));
   const dt = inp({type:'date', value: today, style:'width:auto'});
-  const dl = el('datalist',{id:'tl'}); const plt = (S.plan || []).filter(p => p.subj === lState.subj && p.grp === tState.group); [...plt.filter(p => !p.done_at).map(p => p.title), ...topicsFor(lState.subj)].filter((x, i, a) => a.indexOf(x) === i).forEach(x => dl.append(el('option',{value:x})));
-  const tp = inp({type:'text', list:'tl', placeholder:'Тема урока (выберите из списка или впишите)', style:'flex:1;min-width:240px'});
-  f.append(el('div',{class:'hdr'}, ss, dt, tp, dl));
+  const plt = (S.plan || []).filter(p => p.subj === lState.subj && p.grp === tState.group);
+  const topicOpts = () => [...plt.filter(p => !p.done_at).map(p => ({ v: p.title, hint: 'из программы' })), ...topicsFor(lState.subj).map(v => ({ v, hint: '' }))].filter((x, i, a) => a.findIndex(y => y.v === x.v) === i);
+  const tpc = combo({ placeholder:'Тема урока — начните вводить или выберите', options: topicOpts, allowNew: false, style:'flex:1;min-width:240px' }); tpc.input.classList.add('topic-in'); const tp = tpc.input;
+  f.append(el('div',{class:'hdr'}, ss, dt, tpc));
   const all = el('input',{type:'checkbox', checked:''}); const boxes = kids.map(s => ({s, cb: el('input',{type:'checkbox', checked:''})}));
   all.addEventListener('change', () => boxes.forEach(b => b.cb.checked = all.checked));
   const lst = el('div',{class:'cbgrid'}); boxes.forEach(({s, cb}) => lst.append(el('label',null, cb, s.name)));
@@ -619,8 +620,8 @@ function parentForm() {
   const nm = inp({type:'text', placeholder:'Имя родителя (напр. Айгерим, мама Адама)', value: pf.name, style:'flex:1;min-width:220px;margin:0'}); nm.addEventListener('input', () => pf.name = nm.value);
   const ph = inp({type:'tel', placeholder:'+7 7__ ___ __ __', value: pf.phone, style:'width:190px;margin:0'}); ph.addEventListener('input', () => pf.phone = ph.value);
   c.append(el('div',{class:'hdr', style:'margin-bottom:10px'}, nm, ph));
-  const q = inp({type:'text', placeholder:'Найти ребёнка'}); const list = el('div',{class:'cbgrid', style:'max-height:240px;overflow:auto'});
-  const fill = () => { list.replaceChildren(); (S.students || []).filter(s => s.name.toLowerCase().includes(q.value.toLowerCase())).forEach(s => { const cb = el('input',{type:'checkbox', checked: pf.sids.includes(s.id) ? '' : null}); cb.addEventListener('change', () => { pf.sids = cb.checked ? [...pf.sids, s.id] : pf.sids.filter(x => x !== s.id); }); list.append(el('label',null, cb, s.name, el('span',{class:'muted small'}, ' ' + s.group))); }); };
+  const q = inp({type:'text', placeholder:'Найти ребёнка — имя или группа (напр. «6-1»)'}); const list = el('div',{class:'cbgrid', style:'max-height:240px;overflow:auto'});
+  const fill = () => { list.replaceChildren(); (S.students || []).filter(s => !q.value.trim() || normQ(s.name + ' ' + s.group).includes(normQ(q.value))).sort((x, y) => (pf.sids.includes(y.id) ? 1 : 0) - (pf.sids.includes(x.id) ? 1 : 0)).forEach(s => { const cb = el('input',{type:'checkbox', checked: pf.sids.includes(s.id) ? '' : null}); cb.addEventListener('change', () => { pf.sids = cb.checked ? [...pf.sids, s.id] : pf.sids.filter(x => x !== s.id); }); list.append(el('label',null, cb, s.name, el('span',{class:'muted small'}, ' ' + s.group))); }); };
   q.addEventListener('input', fill); fill();
   c.append(el('div',{class:'small', style:'font-weight:600'},'Его дети:'), q, list);
   c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn sec', onclick: () => { pf = null; render(); }}, 'Отмена'), el('button',{class:'btn', style:'margin-left:auto', onclick: async () => {
@@ -680,6 +681,38 @@ function rolesTab() {
   roles.forEach(r => W.append(editor({...r, perms:[...r.perms]})));
   return W;
 }
+
+// ---------- выпадающий список с поиском (вместо datalist: одинаково работает на телефоне и компьютере)
+const normQ = x => String(x || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+function combo({ value = '', placeholder = '', options, onPick, allowNew = true, newLabel = v => `＋ Новая группа «${v}»`, style = '', inputStyle = '' }) {
+  const wrap = el('div',{class:'combo', style}); const i = inp({type:'text', value, placeholder, autocomplete:'off', style:'width:100%;margin:0;' + inputStyle});
+  const dd = el('div',{class:'combo-dd'}); let act = -1, items = [];
+  const place = () => { const r = i.getBoundingClientRect(); dd.style.left = Math.max(4, Math.min(r.left, innerWidth - Math.max(r.width, 220) - 4)) + 'px'; dd.style.top = r.bottom + 2 + 'px'; dd.style.width = Math.max(r.width, 220) + 'px'; dd.style.maxHeight = Math.max(140, innerHeight - r.bottom - 12) + 'px'; };
+  const hide = () => { dd.style.display = 'none'; act = -1; };
+  const show = () => {
+    const q = normQ(i.value), all = options();
+    items = all.filter(o => !q || normQ(o.v).includes(q) || normQ(o.v).replace(/[^0-9a-zа-яәіңғүұқөһ]/g, '').includes(q.replace(/[^0-9a-zа-яәіңғүұқөһ]/g, '')))
+      .sort((a, b) => (normQ(b.v).startsWith(q) ? 1 : 0) - (normQ(a.v).startsWith(q) ? 1 : 0)).slice(0, 40);
+    if (allowNew && q && !all.some(o => normQ(o.v) === q)) items.push({ v: i.value.trim(), isNew: true });
+    dd.replaceChildren(...items.map((o, k) => el('div',{class:'ci' + (k === act ? ' on' : '') + (o.isNew ? ' new' : ''), onmousedown: e => { e.preventDefault(); pick(o); }},
+      el('span',null, o.isNew ? newLabel(o.v) : o.v), o.hint ? el('span',{class:'muted small'}, o.hint) : null)));
+    if (!items.length) dd.append(el('div',{class:'ci muted'}, q ? 'Ничего не найдено' : 'Список пуст'));
+    place(); dd.style.display = 'block';
+  };
+  const pick = o => { i.value = o.v; hide(); if (onPick) onPick(o.v, !!o.isNew); };
+  i.addEventListener('focus', () => { act = -1; show(); });
+  i.addEventListener('input', () => { act = -1; show(); });
+  i.addEventListener('blur', () => setTimeout(hide, 150));
+  i.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { act = Math.min(items.length - 1, act + 1); show(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { act = Math.max(0, act - 1); show(); e.preventDefault(); }
+    else if (e.key === 'Enter') { if (act >= 0 && items[act]) pick(items[act]); else if (i.value.trim()) pick({ v: i.value.trim(), isNew: !options().some(o => normQ(o.v) === normQ(i.value)) }); e.preventDefault(); }
+    else if (e.key === 'Escape') hide();
+  });
+  addEventListener('scroll', () => { if (dd.style.display === 'block') place(); }, true);
+  wrap.append(i, dd); wrap.input = i; return wrap;
+}
+const groupOptions = () => groups().map(g => ({ v: g, hint: `${(S.students || []).filter(s => s.group === g).length} уч.` }));
 let stState = { q: '', grp: '', bulk: false, leave: null, pause: null, showArch: false };
 const PAUSE_REASONS = ['Болеет', 'Каникулы / отъезд', 'Взяли перерыв', 'Ждём оплату', 'Другое'];
 const LEAVE_REASONS = ['Перестал ходить', 'Поступил в НИШ / окончил подготовку', 'Перевёлся в другой филиал', 'Перешёл в другой центр', 'Финансовые причины', 'Переезд', 'Другое'];
@@ -695,20 +728,23 @@ async function addStudent(name, group, force) {
 }
 function studentsTab() {
   const W = el('div'); const all = S.students || [], arch = S.archived || [];
-  const dl = el('datalist',{id:'gl'}); groups().forEach(g => dl.append(el('option',{value:g})));
   // добавление
   const c = el('div',{class:'card'});
   c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Добавить учеников'), el('div',{class:'seg', style:'margin-left:auto'},
     el('button',{class: stState.bulk ? '' : 'on', onclick: () => { stState.bulk = false; render(); }}, 'Одного'),
     el('button',{class: stState.bulk ? 'on' : '', onclick: () => { stState.bulk = true; render(); }}, 'Списком'))));
-  const gr = inp({type:'text', list:'gl', placeholder:'Группа (напр. 6-1 утро)', style:'width:220px;margin:0'});
+  const grc = combo({ placeholder:'Группа — начните вводить (6-1…)', options: groupOptions, style:'width:240px' }); const gr = grc.input;
   if (!stState.bulk) {
     const nm = inp({type:'text', placeholder:'Имя и фамилия ученика', style:'flex:1;min-width:220px;margin:0'});
-    c.append(el('div',{class:'hdr', style:'margin-top:10px'}, nm, gr, dl, el('button',{class:'btn', onclick: async () => { if (await addStudent(nm.value, gr.value)) await reload('Ученик добавлен'); }}, '＋ Добавить')));
+    const hint = el('div',{class:'small', style:'margin-top:6px'});
+    nm.addEventListener('input', () => { const q = normQ(nm.value); hint.replaceChildren(); if (q.length < 3) return;
+      const m = [...(S.students || []).map(x => ({...x, a: false})), ...(S.archived || []).map(x => ({...x, a: true}))].filter(x => normQ(x.name).includes(q)).slice(0, 5);
+      if (m.length) hint.append(el('span',{class:'muted'},'Уже есть: '), ...m.map(x => el('span',{class:'pill ' + (x.a ? 'p-g' : 'p-warn'), style:'margin-right:4px'}, `${x.name} · ${x.a ? 'архив' : x.group}`))); });
+    c.append(el('div',{class:'hdr', style:'margin-top:10px'}, nm, grc, el('button',{class:'btn', onclick: async () => { if (!gr.value.trim()) { gr.focus(); return toast('Выберите группу'); } if (await addStudent(nm.value, gr.value)) await reload('Ученик добавлен'); }}, '＋ Добавить')), hint);
   } else {
     const ta = el('textarea',{class:'in', rows:6, placeholder:'Каждый ученик с новой строки:\nАйдана Сериккызы\nАрсен Болатов\n…'});
     c.append(el('p',{class:'muted small', style:'margin:8px 0'},'Вставьте список из таблицы или WhatsApp — по одному имени в строке. Все попадут в одну группу. Повторы система пропустит и покажет.'),
-      ta, el('div',{class:'hdr'}, gr, dl, el('button',{class:'btn', onclick: async () => {
+      ta, el('div',{class:'hdr'}, grc, el('button',{class:'btn', onclick: async () => {
         const names = ta.value.split(/\n|;/).map(x => x.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean);
         const r = await api('student_bulk', {group: gr.value, names}); if (!r) return;
         let msg = `Добавлено: ${r.added.length}.`; if (r.skipped.length) msg += ` Пропущены (уже есть): ` + r.skipped.map(x => `${x.name} — ${x.archived ? 'в архиве' : x.group}`).join('; ');
@@ -730,8 +766,7 @@ function studentsTab() {
     rows.forEach(s => {
       const nm = inp({type:'text', value: s.name, style:'width:100%;min-width:170px;margin:0;padding:4px 8px'});
       nm.addEventListener('change', async () => { const r = await api('student_save', {id: s.id, name: nm.value, group: s.group}); if (r && r.dup) { toast(`Имя «${nm.value}» уже занято (${r.dup.archived ? 'архив' : r.dup.group})`); nm.value = s.name; } else if (r) await reload('Имя исправлено'); });
-      const g = inp({type:'text', list:'gl', value: s.group, style:'width:150px;margin:0;padding:4px 8px'});
-      g.addEventListener('change', async () => { if (await api('student_save', {id: s.id, name: s.name, group: g.value, force: true})) await reload('Группа изменена'); });
+      const g = combo({ value: s.group, options: groupOptions, style:'width:160px', inputStyle:'padding:4px 8px', onPick: async v => { if (v === s.group) return; if (await api('student_save', {id: s.id, name: s.name, group: v, force: true})) await reload(`${s.name} → ${v}`); } });
       const ps = (S.parents || []).filter(p => p.sids.includes(s.id));
       const zz = zoneOf(staffKid(s));
       t.append(el('tr',{class: s.paused ? 'paused' : ''}, el('td',null, nm, s.paused ? el('div',{class:'small muted'}, `⏸ пауза: ${s.pauseReason || ''}`) : null, isNew(s) ? el('span',{class:'pill p-warn', style:'margin-top:3px'},'новенький — нужна диагностика') : null), el('td',null, g),
@@ -766,7 +801,7 @@ function studentsTab() {
   if (stState.showArch && arch.length) {
     const t = el('table'); t.append(el('tr',null, el('th',null,'Ученик'), el('th',null,'Была группа'), el('th',null,'Когда'), el('th',null,'Причина'), el('th',null,'')));
     arch.forEach(s => t.append(el('tr',null, el('td',null, s.name), el('td',null, s.group), el('td',{class:'small', style:'white-space:nowrap'}, s.left_at ? fmtD(s.left_at.slice(0,10)) : '—'), el('td',{class:'small'}, s.left_reason || '—'),
-      el('td',{style:'white-space:nowrap'}, el('button',{class:'btn sec sm', onclick: async () => { const g = prompt(`Вернуть ${s.name}. В какую группу?`, s.group); if (g === null) return; if (await api('student_restore', {id: s.id, group: g})) await reload(`${s.name} снова учится`); }}, 'Вернуть'),
+      el('td',{style:'white-space:nowrap'}, combo({ value: s.group, options: groupOptions, style:'width:150px;display:inline-block;vertical-align:middle', inputStyle:'padding:4px 8px', newLabel: v => `＋ «${v}»`, onPick: v => { s._rg = v; } }), ' ', el('button',{class:'btn sec sm', onclick: async () => { if (await api('student_restore', {id: s.id, group: s._rg || s.group})) await reload(`${s.name} снова учится`); }}, 'Вернуть'),
         S.me.owner ? [' ', el('button',{class:'btn sec sm', title:'Удалить навсегда вместе с оценками', onclick: async () => { const c = prompt(`Удалить ${s.name} НАВСЕГДА вместе со всеми оценками, комментариями и тестами? Это нельзя отменить (в недельной резервной копии данные останутся до её удаления).\n\nДля подтверждения впишите имя ученика:`); if (c === null) return; if (await api('student_delete', {id: s.id, confirm: c})) await reload('Удалено навсегда'); }}, '🗑')] : null))));
     ac.append(el('div',{class:'tw', style:'margin-top:10px'}, t));
   } else if (!arch.length) ac.append(el('p',{class:'muted small'},'Здесь будут ученики, которых исключили. Их оценки сохраняются, ученика можно вернуть.'));
