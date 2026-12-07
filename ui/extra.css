@@ -53,3 +53,5 @@ body:has(.demopanel:not(.min)) #app{padding-bottom:260px}
 @media(max-width:760px){.tabs{scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 85%,transparent);mask-image:linear-gradient(90deg,#000 85%,transparent)}.tabs::-webkit-scrollbar{display:none}}
 @media(max-width:600px){.top .who .bl{display:none}}
 button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--lime);outline-offset:2px}
+.leave td{background:#FFF7F6}
+.paused td{opacity:.75}.pausing td{background:#F6F6F2}
