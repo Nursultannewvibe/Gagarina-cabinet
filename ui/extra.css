@@ -66,3 +66,6 @@ button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible
 .combo{position:relative;display:inline-block}.combo-dd{display:none;position:fixed;z-index:60;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px #0002;overflow:auto;padding:4px}
 .combo-dd .ci{display:flex;justify-content:space-between;gap:10px;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px}.combo-dd .ci:hover,.combo-dd .ci.on{background:#F1F8E0}.combo-dd .ci.new{color:#4F7A00;font-weight:600}
 @media(max-width:600px){.combo-dd .ci{padding:12px 10px;font-size:15px}}
+.diagpick{display:flex;flex-direction:column;gap:4px;background:#FFFBF0;border:1px dashed #E8C76A;border-radius:12px;padding:10px 12px;margin-top:10px}
+.glist{display:grid;gap:4px}.glist .gi{display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+table.sched{border-collapse:collapse;font-size:13px}table.sched th,table.sched td{border:1px solid var(--line);padding:6px 8px;vertical-align:top;white-space:pre-wrap;min-width:60px}table.sched th{background:#F6F6F2}table.sched tr.mine td{background:#F1F8E0}

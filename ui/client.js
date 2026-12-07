@@ -60,7 +60,8 @@ const MKEYS = () => { const ks = (S.months || []).map(m => m.month); return [...
 const isPub = m => !!(S.months || []).find(x => x.month === m && x.published);
 const pubMonths = () => MKEYS().filter(isPub);
 const grpOf = (s, m) => (s.mgrp && s.mgrp[m]) || s.group;
-const isNew = s => !!s.addedAt && Date.now() - Date.parse(s.addedAt) < 45 * 864e5 && !Object.values(s.months || {}).some(v => v && v.some(x => x != null));
+const hasDiag = s => (S.sfiles || []).some(f => f.student_id === s.id);
+const isNew = s => !!s.addedAt && Date.now() - Date.parse(s.addedAt) < 45 * 864e5 && !hasDiag(s) && !Object.values(s.months || {}).some(v => v && v.some(x => x != null));
 const grpAvg = (g, m) => { const xs = (S.students || []).filter(s => grpOf(s, m) === g && total(s.months[m]) != null).map(s => total(s.months[m])); return xs.length ? Math.round(xs.reduce((a,b)=>a+b,0)/xs.length) : null; };
 const can = p => !!(S.me && (S.me.owner || (S.me.perms || []).includes(p)));
 const mySubj = () => can('all_subjects') ? SUBJ.map(x => x[0]) : S.me.subj;
@@ -210,6 +211,7 @@ function parentView(s) {
   w.append(el('h1',null,s.name), el('p',{class:'muted'}, `Группа ${s.group} · Zerdeli, Гагарина 93`));
   w.append(heroCard(s, mm => ((S.groupAvg || []).find(x => x.group === grpOf(s, mm) && x.month === mm) || {}).avg ?? null));
   w.append(activityCard(s, null));
+  if (S.schedule) w.append(scheduleCard(S.schedule, s.group));
   // предметы
   w.append(el('h2',{style:'margin:22px 0 4px'},'Предметы'), el('p',{class:'muted small', style:'margin:0 0 10px'},'Нажмите на предмет — внутри результаты по темам и советы.'));
   w.append(subjGrid(s, k => { pSubj = k; pOpen = null; render(); scrollTo({top:0}); }));
@@ -306,11 +308,11 @@ function teacherView(embedded) {
   if (!embedded) w.append(el('h1',null, S.me.name), el('p',{class:'muted'}, can('all_subjects') ? 'Все предметы' : 'Ваши предметы: ' + (S.me.subj.map(k => SNAME[k]).join(', ') || 'не назначены — обратитесь к администратору')));
   if (!gs.length) { w.append(el('div',{class:'card muted'},'Учеников пока нет. Администратор добавляет их во вкладке «Ученики».')); return w; }
   const tabs = el('div',{class:'tabs'});
-  const TT = [...(embedded ? [] : [['cards','🧑‍🎓 Карточки учеников','students_view']]), ['test','📝 Месячный тест','scores_edit'],['qtest','📷 Тест по вопросам','qtests_write'],['lessons','📚 Пройденные темы','lessons_write'],['comments','💬 Комментарии','comments_write'],['group','📊 Моя группа',null]].filter(x => !x[2] || can(x[2]));
+  const TT = [...(embedded ? [] : [['cards','🧑‍🎓 Карточки учеников','students_view'], ['sched','🗓 Расписание',null]]), ['test','📝 Месячный тест','scores_edit'],['qtest','📷 Тест по вопросам','qtests_write'],['lessons','📚 Пройденные темы','lessons_write'],['comments','💬 Комментарии','comments_write'],['group','📊 Моя группа',null]].filter(x => !x[2] || can(x[2]));
   if (!TT.some(x => x[0] === tState.tab)) tState.tab = TT[0][0];
   TT.forEach(([k, l]) => tabs.append(el('button',{class: tState.tab === k ? 'on' : '', onclick: () => { if (k === 'cards') cState.view = 'list'; tState.tab = k; render(); }}, l)));
   const gsel = el('select',{class:'in', style:'width:auto', onchange: e => { tState.group = e.target.value; tState.sid = null; render(); }}); gs.forEach(g => gsel.append(el('option',{value:g, selected: g === tState.group ? '' : null}, g)));
-  w.append(tabs); if (tState.tab === 'cards') { w.append(studentCards()); return w; }
+  w.append(tabs); if (tState.tab === 'cards') { w.append(studentCards()); return w; } if (tState.tab === 'sched') { w.append(scheduleTab()); return w; }
   w.append(el('div',{style:'margin-bottom:12px'}, el('span',{class:'muted'},'Группа: '), gsel));
   const kids = (S.students || []).filter(s => s.group === tState.group);
   ({test: testEntry, qtest: qtestTab, lessons: lessonsTab, comments: commentDesk, group: groupStats})[tState.tab](kids).forEach ? null : null;
@@ -534,11 +536,11 @@ function adminView() {
   [['Учеников', St.length, `${groups().length} групп`], [`Заполнено · ${m ? MON(m).toLowerCase() : ''}`, St.length && m ? Math.round(fillN/(St.length*6)*100) + '%' : '—', `${fillN} из ${St.length*6} оценок`], ['Родители в системе', (S.parents||[]).length, `заходили: ${(S.parents||[]).filter(p=>p.last_login).length} · детей без родителя: ${noParent.length}`], ['Комментарии за месяц', S.comments.filter(c => c.date >= mStart).length, `без комментария: ${St.filter(s => !S.comments.some(c => c.student_id === s.id && c.date >= mStart)).length} детей`], ['В зоне риска', risk.length, 'упали на 100+ или ниже 600']].forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
   if (can('reports_view')) w.append(k);
   const tabs = el('div',{class:'tabs'});
-  const T = [['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
+  const T = [['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['sched','🗓 Расписание', true],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
   if (!T.some(x => x[0] === aState.tab)) aState.tab = T[0][0];
   T.forEach(([kk,l]) => tabs.append(el('button',{class: aState.tab === kk ? 'on' : '', onclick: () => { if (kk === 'cards') cState.view = 'list'; aState.tab = kk; render(); }}, l)));
   w.append(tabs);
-  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab, roles: rolesTab, cards: studentCards, churn: churnTab}[aState.tab]();
+  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab, roles: rolesTab, cards: studentCards, churn: churnTab, sched: scheduleTab}[aState.tab]();
   w.append(V); return w;
 }
 function riskList() {
@@ -713,7 +715,7 @@ function combo({ value = '', placeholder = '', options, onPick, allowNew = true,
   wrap.append(i, dd); wrap.input = i; return wrap;
 }
 const groupOptions = () => groups().map(g => ({ v: g, hint: `${(S.students || []).filter(s => s.group === g).length} уч.` }));
-let stState = { q: '', grp: '', bulk: false, leave: null, pause: null, showArch: false };
+let stState = { q: '', grp: '', bulk: false, leave: null, pause: null, diag: null, showArch: false, ren: null };
 const PAUSE_REASONS = ['Болеет', 'Каникулы / отъезд', 'Взяли перерыв', 'Ждём оплату', 'Другое'];
 const LEAVE_REASONS = ['Перестал ходить', 'Поступил в НИШ / окончил подготовку', 'Перевёлся в другой филиал', 'Перешёл в другой центр', 'Финансовые причины', 'Переезд', 'Другое'];
 async function addStudent(name, group, force) {
@@ -724,7 +726,7 @@ async function addStudent(name, group, force) {
     if (confirm(`Ученик «${name}» уже есть в группе ${d.group}. Это другой ребёнок с таким же именем? Тогда добавим отдельно — лучше уточнить имя (напр. добавить первую букву отчества).`)) return addStudent(name, group, true);
     return false;
   }
-  return !!r;
+  return r ? (r.id || true) : false;
 }
 function studentsTab() {
   const W = el('div'); const all = S.students || [], arch = S.archived || [];
@@ -740,7 +742,17 @@ function studentsTab() {
     nm.addEventListener('input', () => { const q = normQ(nm.value); hint.replaceChildren(); if (q.length < 3) return;
       const m = [...(S.students || []).map(x => ({...x, a: false})), ...(S.archived || []).map(x => ({...x, a: true}))].filter(x => normQ(x.name).includes(q)).slice(0, 5);
       if (m.length) hint.append(el('span',{class:'muted'},'Уже есть: '), ...m.map(x => el('span',{class:'pill ' + (x.a ? 'p-g' : 'p-warn'), style:'margin-right:4px'}, `${x.name} · ${x.a ? 'архив' : x.group}`))); });
-    c.append(el('div',{class:'hdr', style:'margin-top:10px'}, nm, grc, el('button',{class:'btn', onclick: async () => { if (!gr.value.trim()) { gr.focus(); return toast('Выберите группу'); } if (await addStudent(nm.value, gr.value)) await reload('Ученик добавлен'); }}, '＋ Добавить')), hint);
+    const dfi = el('input',{type:'file', multiple:'', accept:'image/*,.pdf,.doc,.docx,.xls,.xlsx', style:'display:none'}); const dlab = el('span',{class:'muted small'},'не выбрано');
+    dfi.addEventListener('change', () => dlab.textContent = dfi.files.length ? `выбрано файлов: ${dfi.files.length}` : 'не выбрано');
+    c.append(el('div',{class:'hdr', style:'margin-top:10px'}, nm, grc), hint,
+      el('div',{class:'diagpick'}, el('b',null,'📎 Входная диагностика с консультации'), el('span',{class:'muted small'},'Фото или PDF теста, который ребёнок прошёл на консультации. Без неё первый месячный тест не с чем сравнить.'),
+        el('div',{class:'hdr'}, el('button',{class:'btn sec sm', onclick: () => dfi.click()}, 'Выбрать фото / файл'), dlab, dfi)),
+      el('div',{class:'hdr', style:'margin-top:8px'}, el('button',{class:'btn', onclick: async () => {
+        if (!gr.value.trim()) { gr.focus(); return toast('Выберите группу'); }
+        if (!dfi.files.length && !confirm('Диагностику не выбрали. Добавить ученика без неё? Её можно будет загрузить позже кнопкой «📎 Диагностика».')) return;
+        const id = await addStudent(nm.value, gr.value); if (!id) return;
+        let ok = 0; if (typeof id === 'number') for (const f of [...dfi.files].slice(0, 10)) { try { const d = await fileData(f); if (await api('sfile_upload', {sid: id, ...d, note:'консультация'})) ok++; } catch (e) { toast(String(e.message || e)); } }
+        await reload(ok ? `Ученик добавлен, диагностика загружена (${ok})` : 'Ученик добавлен'); }}, '＋ Добавить')));
   } else {
     const ta = el('textarea',{class:'in', rows:6, placeholder:'Каждый ученик с новой строки:\nАйдана Сериккызы\nАрсен Болатов\n…'});
     c.append(el('p',{class:'muted small', style:'margin:8px 0'},'Вставьте список из таблицы или WhatsApp — по одному имени в строке. Все попадут в одну группу. Повторы система пропустит и покажет.'),
@@ -752,6 +764,7 @@ function studentsTab() {
       }}, '＋ Добавить всех')));
   }
   W.append(c);
+  W.append(groupsCard(all));
   // список
   const gs = groups(); const cnt = g => all.filter(s => s.group === g).length;
   const q = inp({type:'search', placeholder:'Поиск по имени', value: stState.q, style:'flex:1;min-width:160px;margin:0'});
@@ -771,7 +784,8 @@ function studentsTab() {
       const zz = zoneOf(staffKid(s));
       t.append(el('tr',{class: s.paused ? 'paused' : ''}, el('td',null, nm, s.paused ? el('div',{class:'small muted'}, `⏸ пауза: ${s.pauseReason || ''}`) : null, isNew(s) ? el('span',{class:'pill p-warn', style:'margin-top:3px'},'новенький — нужна диагностика') : null), el('td',null, g),
         el('td',{class:'small'}, ps.length ? ps.map(p => p.name).join(', ') : can('parents_manage') ? el('button',{class:'btn sec sm', onclick: () => { pf = {name:'', phone:'', sids:[s.id]}; aState.tab = 'parents'; render(); scrollTo({top:0}); }}, '＋ родитель') : el('span',{class:'pill p-bad'},'нет')),
-        el('td',{style:'white-space:nowrap'}, s.paused ? el('button',{class:'btn sec sm', onclick: async () => { if (await api('student_pause', {id: s.id, on: false})) await reload(`${s.name} снова учится`); }}, '▶ Снять паузу') : el('button',{class:'btn sec sm', onclick: () => { stState.pause = stState.pause === s.id ? null : s.id; stState.leave = null; draw(); }}, '⏸ Пауза'), ' ', el('button',{class:'btn sec sm', onclick: () => { stState.leave = stState.leave === s.id ? null : s.id; stState.pause = null; draw(); }}, 'Исключить'))));
+        el('td',{style:'white-space:nowrap'}, diagBtn(s, () => { stState.diag = stState.diag === s.id ? null : s.id; stState.pause = stState.leave = null; draw(); }), ' ', s.paused ? el('button',{class:'btn sec sm', onclick: async () => { if (await api('student_pause', {id: s.id, on: false})) await reload(`${s.name} снова учится`); }}, '▶ Снять паузу') : el('button',{class:'btn sec sm', onclick: () => { stState.pause = stState.pause === s.id ? null : s.id; stState.leave = null; draw(); }}, '⏸ Пауза'), ' ', el('button',{class:'btn sec sm', onclick: () => { stState.leave = stState.leave === s.id ? null : s.id; stState.pause = null; draw(); }}, 'Исключить'))));
+      if (stState.diag === s.id) t.append(el('tr',{class:'pausing'}, el('td',{colspan:4}, diagPanel(s))));
       if (stState.pause === s.id) {
         const pr = el('select',{class:'in'}); PAUSE_REASONS.forEach(x => pr.append(el('option',{value:x}, x)));
         t.append(el('tr',{class:'pausing'}, el('td',{colspan:4}, el('div',{class:'hdr'}, el('b',null, `Пауза для ${s.name}`), pr, el('span',{class:'muted small'},'Ребёнок остаётся в базе, но не считается в контроле тестов и зоне риска.'),
@@ -934,6 +948,7 @@ function cardDash(s) {
     el('button',{class:'btn', style:'margin-top:12px', onclick: () => goCards({view: 'subjects'})}, '📚 Предметы и темы →')));
   w.append(heroCard(s, mm => grpAvg(s.group, mm)));
   w.append(activityCard(s, null));
+  w.append(el('div',{class:'card'}, el('h2',null,'Входная диагностика'), diagPanel(s)));
   // комментарии
   const c = el('div',{class:'card'}); c.append(el('h2',null,'Комментарии'));
   if (can('comments_write')) {
@@ -1245,6 +1260,127 @@ function groupActivity(kids, subs) {
       el('td',{class:'n'}, a.hwAvg ?? '—'), el('td',{class:'n'}, a.actAvg ?? '—'), el('td',null, L ? el('span',{class:'pill ' + L[1]}, L[0]) : '—'))); });
   const ga = avg1(all.filter(x => x != null)); c.append(el('div',{class:'tw'}, t), ga != null ? el('p',null, 'Средний уровень группы: ', el('b',null, ga), ' / 10 ', el('span',{class:'pill ' + LVL(ga)[1]}, LVL(ga)[0])) : null);
   return c;
+}
+
+// ================= ГРУППЫ, ДИАГНОСТИКА, РАСПИСАНИЕ =================
+function groupsCard(all) {
+  const c = el('div',{class:'card'}); const gs = groups();
+  c.append(el('h2',null,`Группы: ${gs.length}`), el('p',{class:'muted small', style:'margin:0 0 8px'},'Название можно изменить — оно поменяется у всех учеников, в оценках, уроках, программе и тестах. Если назвать как существующую группу, они объединятся.'));
+  const t = el('div',{class:'glist'});
+  gs.forEach(g => { const n = all.filter(s => s.group === g).length, pz = all.filter(s => s.group === g && s.paused).length;
+    if (stState.ren === g) {
+      const x = inp({type:'text', value: g, style:'flex:1;margin:0;padding:4px 8px'});
+      const save = async () => { const to = x.value.trim(); if (!to || to === g) { stState.ren = null; render(); return; }
+        let r = await api('group_rename', {from: g, to}); if (r && r.exists) { if (!confirm(`Группа «${to}» уже есть (${r.exists} уч.). Объединить «${g}» с ней?`)) return; r = await api('group_rename', {from: g, to, merge: true}); }
+        if (r && r.ok) { stState.ren = null; if (stState.grp === g) stState.grp = to; if (tState.group === g) tState.group = to; await reload(`«${g}» → «${to}»`); } };
+      x.addEventListener('keydown', e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') { stState.ren = null; render(); } });
+      t.append(el('div',{class:'gi'}, x, el('button',{class:'btn sm', onclick: save}, 'Сохранить'), el('button',{class:'btn sec sm', onclick: () => { stState.ren = null; render(); }}, 'Отмена')));
+      setTimeout(() => x.focus(), 0);
+    } else t.append(el('div',{class:'gi'}, el('b',{style:'flex:1'}, g), el('span',{class:'muted small'}, `${n} уч.` + (pz ? ` · ${pz} на паузе` : '')), el('button',{class:'btn sec sm', onclick: () => { stState.ren = g; render(); }}, '✎ Переименовать')));
+  });
+  c.append(t); return c;
+}
+function diagBtn(s, onclick) { const n = (S.sfiles || []).filter(f => f.student_id === s.id).length; return el('button',{class:'btn sm ' + (n ? 'sec' : ''), title:'Входная диагностика с консультации', onclick}, n ? `📎 Диагностика (${n})` : '📎 Диагностика'); }
+function diagPanel(s) {
+  const fs = (S.sfiles || []).filter(f => f.student_id === s.id); const box = el('div');
+  const fi = el('input',{type:'file', multiple:'', accept:'image/*,.pdf,.doc,.docx,.xls,.xlsx', style:'display:none'});
+  fi.addEventListener('change', async () => { let ok = 0; toast('Загружаем…'); for (const f of [...fi.files].slice(0, 10)) { try { const d = await fileData(f); if (await api('sfile_upload', {sid: s.id, ...d, note:'консультация'})) ok++; } catch (e) { toast(String(e.message || e)); } } await reload(`Загружено: ${ok}`); });
+  box.append(el('div',{class:'hdr'}, fs.length ? el('span',null, ...fs.map(f => [fileLink(f), el('span',{class:'muted small'}, ' ' + fmtD(f.created.slice(0,10)) + ' '), can('students_manage') ? el('button',{class:'x', title:'Удалить', onclick: async () => { if (confirm(`Удалить «${f.name}»?`) && await api('sfile_del', {id: f.id})) await reload('Удалено'); }}, '×') : null, ' '])) : el('span',{class:'pill p-warn'},'диагностика не загружена'),
+    fi, (can('students_manage') || can('comments_write')) ? el('button',{class:'btn sm', style:'margin-left:auto', onclick: () => fi.click()}, '＋ Загрузить диагностику') : null));
+  box.append(el('div',{class:'muted small', style:'margin-top:4px'},'Фото или PDF первого теста с консультации. Видят только сотрудники центра.'));
+  return box;
+}
+// --- чтение Excel (.xlsx) и CSV прямо в браузере, без внешних библиотек
+async function readSheetFile(file) {
+  if (/\.csv$/i.test(file.name) || file.type === 'text/csv') {
+    const txt = await file.text(); const first = txt.split('\n')[0]; const sep = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';
+    const rows = []; let row = [], cur = '', q = false;
+    for (let i = 0; i < txt.length; i++) { const ch = txt[i];
+      if (q) { if (ch === '"' && txt[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+      else if (ch === '"') q = true; else if (ch === sep) { row.push(cur); cur = ''; } else if (ch === '\n') { row.push(cur.replace(/\r$/, '')); rows.push(row); row = []; cur = ''; } else cur += ch; }
+    if (cur || row.length) { row.push(cur); rows.push(row); }
+    const w = Math.max(0, ...rows.map(r => r.length)); const rr = rows.slice(0, 300).map(r => Array.from({ length: Math.min(w, 40) }, (_, k) => r[k] || ''));
+    return [{ name: file.name.replace(/\.\w+$/, ''), rows: rr, merges: [] }];
+  }
+  if (!/\.xlsx$/i.test(file.name)) throw new Error('Нужен файл .xlsx или .csv. Старый формат .xls пересохраните в Excel как .xlsx');
+  if (typeof DecompressionStream === 'undefined') throw new Error('Браузер устарел — откройте в Chrome или обновите Safari');
+  const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer); let eo = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 70000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eo = i; break; }
+  if (eo < 0) throw new Error('Файл не похож на Excel (.xlsx)');
+  const files = {}; let p = dv.getUint32(eo + 16, true); const cnt = dv.getUint16(eo + 10, true), td = new TextDecoder();
+  for (let k = 0; k < cnt; k++) { const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+    files[td.decode(buf.subarray(p + 46, p + 46 + nl))] = { m: dv.getUint16(p + 10, true), cs: dv.getUint32(p + 20, true), o: dv.getUint32(p + 42, true) }; p += 46 + nl + xl + cl; }
+  const get = async n => { const f = files[n]; if (!f) return null; const s0 = f.o + 30 + dv.getUint16(f.o + 26, true) + dv.getUint16(f.o + 28, true), d = buf.subarray(s0, s0 + f.cs);
+    return f.m === 0 ? td.decode(d) : await new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text(); };
+  const X = t => new DOMParser().parseFromString(t, 'application/xml');
+  const ss = []; const sx = await get('xl/sharedStrings.xml'); if (sx) [...X(sx).getElementsByTagName('si')].forEach(si => ss.push([...si.getElementsByTagName('t')].map(t => t.textContent).join('')));
+  const wbx = await get('xl/workbook.xml'); if (!wbx) throw new Error('Файл не похож на Excel (.xlsx)');
+  const wb = X(wbx), rels = X(await get('xl/_rels/workbook.xml.rels') || '<r/>');
+  const target = {}; [...rels.getElementsByTagName('Relationship')].forEach(r => target[r.getAttribute('Id')] = r.getAttribute('Target'));
+  const col = r => { let n = 0; for (const ch of r.replace(/\d+/g, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+  const ref = r => [parseInt(r.replace(/[A-Z]+/g, '')) - 1, col(r)];
+  const fmt = v => { const n = Number(v); if (v === '' || isNaN(n)) return v; if (n > 0 && n < 1 && String(v).includes('.')) { const m = Math.round(n * 1440); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); } return String(Math.round(n * 100) / 100); };
+  const out = [];
+  for (const sh of [...wb.getElementsByTagName('sheet')].slice(0, 10)) {
+    const rid = sh.getAttribute('r:id') || sh.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+    const tg = (target[rid] || '').replace(/^\/?xl\//, ''); const xml = await get('xl/' + tg); if (!xml) continue;
+    const d = X(xml), rows = [];
+    [...d.getElementsByTagName('c')].forEach(c => { const [r, k] = ref(c.getAttribute('r') || 'A1'); if (r > 299 || k > 39) return; const t = c.getAttribute('t'); const v = c.getElementsByTagName('v')[0];
+      const val = t === 's' ? ss[+(v && v.textContent)] || '' : t === 'inlineStr' ? [...c.getElementsByTagName('t')].map(x => x.textContent).join('') : t === 'b' ? (v && v.textContent === '1' ? 'да' : 'нет') : v ? (t === 'str' || t === 'e' ? v.textContent : fmt(v.textContent)) : '';
+      (rows[r] = rows[r] || [])[k] = val; });
+    const w = Math.max(0, ...rows.filter(Boolean).map(r => r.length));
+    const rr = []; for (let i = 0; i < rows.length; i++) rr.push(Array.from({ length: w }, (_, k) => (rows[i] || [])[k] || ''));
+    while (rr.length && rr[rr.length - 1].every(x => !x)) rr.pop();
+    const merges = [...d.getElementsByTagName('mergeCell')].map(m => { const [a, b] = (m.getAttribute('ref') || '').split(':'); if (!b) return null; const [r1, c1] = ref(a), [r2, c2] = ref(b); return [r1, c1, Math.min(r2, 299), Math.min(c2, 39)]; }).filter(Boolean);
+    if (rr.length) out.push({ name: sh.getAttribute('name') || 'Лист', rows: rr, merges });
+  }
+  if (!out.length) throw new Error('В файле нет заполненных листов');
+  return out;
+}
+let schState = { sheet: 0, mine: true, preview: null, name: '' };
+function schedTable(sh, group, mine) {
+  const t = el('table',{class:'sched'}); const covered = new Set(), span = {};
+  if (!mine) (sh.merges || []).forEach(([r1, c1, r2, c2]) => { span[r1 + ':' + c1] = [r2 - r1 + 1, c2 - c1 + 1]; for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (r !== r1 || c !== c1) covered.add(r + ':' + c); });
+  const gq = normQ(group || '');
+  sh.rows.forEach((row, r) => {
+    const hit = !!gq && row.some(c => normQ(c).includes(gq));
+    if (mine && r > 0 && !hit) return;
+    const tr = el('tr',{class: hit ? 'mine' : ''});
+    row.forEach((v, c) => { if (covered.has(r + ':' + c)) return; const sp = span[r + ':' + c]; tr.append(el(r === 0 ? 'th' : 'td', sp ? {rowspan: sp[0], colspan: sp[1]} : null, v)); });
+    t.append(tr);
+  });
+  return t;
+}
+function scheduleCard(sch, group) {
+  const c = el('div',{class:'card'});
+  const sheets = sch.sheets || []; if (schState.sheet >= sheets.length) schState.sheet = 0; const sh = sheets[schState.sheet];
+  c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'🗓 Расписание'), el('span',{class:'muted small'}, `обновлено ${fmtD(String(sch.updated || '').slice(0,10))}`)));
+  if (!sh) return c;
+  if (sheets.length > 1) { const sg = el('div',{class:'seg', style:'margin-top:8px;flex-wrap:wrap'}); sheets.forEach((x, i) => sg.append(el('button',{class: i === schState.sheet ? 'on' : '', onclick: () => { schState.sheet = i; render(); }}, x.name))); c.append(sg); }
+  const hasMine = !!group && sh.rows.slice(1).some(r => r.some(x => normQ(x).includes(normQ(group))));
+  if (group && hasMine) { const cb = el('input',{type:'checkbox', checked: schState.mine ? '' : null}); cb.addEventListener('change', () => { schState.mine = cb.checked; render(); });
+    c.append(el('label',{class:'small', style:'display:flex;gap:6px;align-items:center;margin:8px 0;cursor:pointer'}, cb, `Только строки группы «${group}»`)); }
+  c.append(el('div',{class:'tw', style:'margin-top:8px'}, schedTable(sh, group, hasMine && schState.mine)));
+  return c;
+}
+function scheduleTab() {
+  const W = el('div'); const ed = can('students_manage') || can('settings_manage');
+  if (ed) {
+    const c = el('div',{class:'card'}); const fi = el('input',{type:'file', accept:'.xlsx,.csv', style:'display:none'});
+    fi.addEventListener('change', async () => { const f = fi.files[0]; if (!f) return; try { schState.preview = await readSheetFile(f); schState.name = f.name; schState.sheet = 0; render(); } catch (e) { toast(String(e.message || e)); } fi.value = ''; });
+    c.append(el('h2',null,'Загрузить расписание из Excel'), el('p',{class:'muted small'},'Выберите файл .xlsx (или .csv). Сайт покажет его здесь, у учителей и у родителей — родитель сразу видит строки своей группы. Новый файл заменяет старый.'),
+      fi, el('div',{class:'hdr'}, el('button',{class:'btn', onclick: () => fi.click()}, '📊 Выбрать Excel-файл'),
+        S.schedule && !schState.preview ? el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: async () => { if (confirm('Удалить расписание с сайта?') && await api('schedule_del', {})) await reload('Расписание удалено'); }}, 'Удалить расписание') : null));
+    if (schState.preview) {
+      c.append(el('div',{class:'demo', style:'margin-top:10px'}, el('b',null, `Предпросмотр: ${schState.name}`), ` — листов: ${schState.preview.length}. Проверьте и сохраните.`),
+        el('div',{class:'hdr', style:'margin:8px 0'}, el('button',{class:'btn sec', onclick: () => { schState.preview = null; render(); }}, 'Отмена'),
+          el('button',{class:'btn', style:'margin-left:auto', onclick: async () => { if (await api('schedule_save', {name: schState.name, sheets: schState.preview})) { schState.preview = null; await reload('Расписание сохранено'); } }}, 'Сохранить на сайт')));
+      c.append(scheduleCard({ sheets: schState.preview, updated: new Date().toISOString() }, null));
+    }
+    W.append(c);
+  }
+  if (!schState.preview) W.append(S.schedule ? scheduleCard(S.schedule, null) : el('div',{class:'card'}, el('p',{class:'muted'}, ed ? 'Расписание ещё не загружено.' : 'Администратор ещё не загрузил расписание.')));
+  return W;
 }
 load();
 })();
