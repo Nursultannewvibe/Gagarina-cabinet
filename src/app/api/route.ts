@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db, state, act, sessionAcc, COOKIE, HttpError, tokHash, backupByKey } from "@/lib/server";
+import { db, state, act, sessionAcc, COOKIE, HttpError, tokHash, backupByKey, fileGet } from "@/lib/server";
 import { SEC_HEADERS } from "@/lib/headers";
 const H = { "cache-control": "no-store", ...SEC_HEADERS };
 
@@ -14,6 +14,12 @@ export async function GET(req: NextRequest) {
   try {
     const D = await db();
     const me = await sessionAcc(D, req.cookies.get(COOKIE)?.value);
+    const fid = req.nextUrl.searchParams.get("file");
+    if (fid) {
+      const f = await fileGet(D, me, fid.replace(/[^0-9a-f]/g, "").slice(0, 32));
+      const inline = /^image\/|^application\/pdf$/.test(f.mime) && req.nextUrl.searchParams.get("dl") !== "1";
+      return new Response(f.bin, { headers: { ...H, "content-type": f.mime, "content-length": String(f.bin.length), "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name)}` } });
+    }
     return NextResponse.json(await state(D, me), { headers: H });
   } catch (e) { return err(e); }
 }
