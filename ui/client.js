@@ -1616,10 +1616,10 @@ function lessonPage(l) {
 let gState = { view: 'groups', grp: '', draft: null, name: '' };
 const SUBJC = { math:'#E8F4FF', eng:'#FFF1E0', kaz:'#EAF7E6', rus:'#F3EAFE', nat:'#E6F7F4', sandyq:'#FFF7D6' };
 function gridTable(b, opts = {}) {
-  const t = el('table',{class:'sched grid'}); const days = b.days && b.days.length ? b.days : [1,2,3,4,5,6];
+  const t = el('table',{class:'sched wk'}); const days = b.days && b.days.length ? b.days : [1,2,3,4,5,6];
   t.append(el('tr',null, el('th',null,'Время'), ...days.map(d => el('th',{class: opts.hlDay === d ? 'hl' : ''}, DAYN[d]))));
   b.times.forEach((tm, ti) => t.append(el('tr',null, el('th',{class:'tm'}, tm), ...days.map(d => { const ci = cellInfo(b.cells[d + '|' + ti]);
-    return el('td',{class: opts.hlDay === d ? 'hl' : '', style: ci && ci.subj ? `background:${SUBJC[ci.subj]}` : ''}, ci ? [el('div',{class:'cs'}, ci.subj ? SNAME[ci.subj] : ci.subjText), ci.teacher ? el('div',{class:'ct'}, ci.teacher) : null] : ''); }))));
+    return el('td',{class: (opts.hlDay === d ? 'hl' : '') + (ci ? '' : ' empty'), style: ci && ci.subj ? `background:${SUBJC[ci.subj]}` : ''}, ci ? [el('div',{class:'cs'}, ci.subjText || SNAME[ci.subj]), ci.teacher ? el('div',{class:'ct'}, ci.teacher) : null] : ''); }))));
   return t;
 }
 function blockHead(b) {
@@ -1636,7 +1636,7 @@ function teacherGrid(blocks) {
     const key = d + '|' + tm; x.cells[key] = (x.cells[key] ? x.cells[key] + '\n' : '') + `${b.grp || b.label}${ci.subj ? '' : ' · ' + ci.subjText}`; })));
   return Object.values(T).sort((a, b) => (b.acc ? 1 : 0) - (a.acc ? 1 : 0) || a.name.localeCompare(b.name)).map(x => {
     const times = [...x.times].sort((a, b) => tStart(a) - tStart(b)), days = [1,2,3,4,5,6,7].filter(d => x.days.has(d) || d < 7);
-    const t = el('table',{class:'sched grid'}); t.append(el('tr',null, el('th',null,'Время'), ...days.map(d => el('th',null, DAYN[d]))));
+    const t = el('table',{class:'sched wk'}); t.append(el('tr',null, el('th',null,'Время'), ...days.map(d => el('th',null, DAYN[d]))));
     times.forEach(tm => t.append(el('tr',null, el('th',{class:'tm'}, tm), ...days.map(d => el('td',null, x.cells[d + '|' + tm] || '')))));
     const n = Object.values(x.cells).reduce((a, v) => a + v.split('\n').length, 0);
     return el('div',{class:'card'}, el('div',{class:'hdr'}, el('h3',{style:'margin:0'}, x.name), el('span',{class:'muted small'}, `${n} уроков в неделю`), x.acc ? null : el('span',{class:'pill p-warn'}, 'нет такого сотрудника в кабинете')), el('div',{class:'tw'}, t));
@@ -1647,6 +1647,7 @@ function gridViewer() {
   const sg = el('div',{class:'seg'}); [['groups','По группам'],['teachers','По учителям'], ...(S.schedule ? [['file','Как в файле']] : [])].forEach(([k, l]) => sg.append(el('button',{class: gState.view === k ? 'on' : '', onclick: () => { gState.view = k; render(); }}, l)));
   const gsel = el('select',{class:'in', style:'width:auto;margin:0', onchange: e => { gState.grp = e.target.value; render(); }}, el('option',{value:''}, 'Все группы'), ...blocks.map(b => el('option',{value: b.id, selected: gState.grp === b.id ? '' : null}, (b.grp || b.label) + (b.shift ? ' · ' + b.shift : ''))));
   W.append(el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, '🗓 Расписание'), el('span',{class:'muted small'}, `обновлено ${fmtD(String(S.grid.updated || '').slice(0, 10))}`)), el('div',{class:'hdr', style:'margin-top:8px'}, sg, gState.view === 'groups' ? gsel : null)));
+  W.lastChild.append(el('div',{class:'sleg'}, ...Object.entries(SUBJC).map(([k, c]) => el('span',{style:`background:${c}`}, SNAME[k]))));
   if (gState.view === 'file' && S.schedule) { W.append(scheduleCard(S.schedule, null)); return W; }
   if (gState.view === 'teachers') { W.append(...teacherGrid(blocks)); return W; }
   blocks.filter(b => !gState.grp || b.id === gState.grp).forEach(b => W.append(el('div',{class:'card'}, blockHead(b), el('div',{class:'tw'}, gridTable(b, { hlDay: dowOf(today) })))));
