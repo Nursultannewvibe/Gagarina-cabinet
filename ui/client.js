@@ -119,10 +119,14 @@ function passView(forced) {
   const o = inp({type:'password', autocomplete:'current-password', placeholder:'Текущий пароль'});
   const n1 = inp({type:'password', autocomplete:'new-password', placeholder:'Новый пароль: от 6 символов, буквы и цифры'});
   const n2 = inp({type:'password', autocomplete:'new-password', placeholder:'Повторите новый пароль'});
+  const askName = forced && S.me.role === 'parent' && /^Родитель:/.test(S.me.name);
+  const fio = inp({type:'text', autocomplete:'name', placeholder:'Ваше имя и фамилия, например: Айгерим Сапарова'});
+  if (askName) c.append(el('p',{class:'small', style:'margin:0 0 4px'}, el('b',null,'Как к вам обращаться?'), ' Учителя увидят это имя.'), fio);
   if (!forced) c.append(o);
   c.append(n1, n2, el('button',{class:'btn wide', onclick: async () => {
+    if (askName && fio.value.trim().split(/\s+/).length < 2) return toast('Впишите имя и фамилию');
     if (n1.value !== n2.value) return toast('Пароли не совпадают');
-    if (await api('change_password', {old: o.value, pass: n1.value})) { showPass = false; await reload('Пароль изменён'); }
+    if (await api('change_password', {old: o.value, pass: n1.value, ...(askName ? { name: fio.value.trim() } : {})})) { showPass = false; await reload('Готово! Добро пожаловать'); }
   }}, 'Сохранить пароль'));
   if (!forced) c.append(el('button',{class:'btn sec wide', style:'margin-top:8px', onclick: () => { showPass = false; render(); }}, 'Отмена'));
   w.append(c); return w;
@@ -589,7 +593,7 @@ function adminTopics() {
 
 // ---------- аккаунты
 let pf = null;
-function showCreds(name, phone, pass, kids) {
+function showCreds(name, phone, pass, kids, onDone) {
   const msg = kids != null
     ? `Сәлеметсіз бе! Zerdeli кабинетіне кіру:\n${location.origin + BASE}\nНөмір: ${phone}\nУақытша құпиясөз: ${pass}\nАлғаш кіргенде өз құпиясөзіңізді қойыңыз. Мұнда ${kids} нәтижелері, мұғалімдердің пікірі және өтілген тақырыптар бар.\n\nЗдравствуйте! Вход в кабинет Zerdeli — по ссылке выше, номер ${phone}, временный пароль ${pass}. При первом входе придумайте свой пароль. Здесь результаты (${kids}), комментарии учителей и пройденные темы.`
     : `Кабинет Zerdeli для сотрудников:\n${location.origin + BASE}\nНомер: ${phone}\nВременный пароль: ${pass}\nПри первом входе придумайте свой пароль.`;
@@ -597,19 +601,27 @@ function showCreds(name, phone, pass, kids) {
   const ta = el('textarea',{class:'in', style:'min-height:170px'}); ta.value = msg;
   box.append(el('h3',null,`Данные для входа: ${name}`), el('p',{class:'muted small'},'Временный пароль показывается только сейчас. Скопируйте сообщение и отправьте в WhatsApp.'), ta,
     el('div',{class:'hdr', style:'margin-top:8px'}, el('button',{class:'btn', onclick: async () => { try { await navigator.clipboard.writeText(msg); toast('Скопировано'); } catch(e) { ta.select(); toast('Выделено — нажмите Ctrl+C'); } }}, '📋 Скопировать'),
-      el('a',{class:'btn sec', target:'_blank', rel:'noopener', href:'https://wa.me/7' + normPh(phone) + '?text=' + encodeURIComponent(msg)}, 'Открыть WhatsApp'), el('button',{class:'btn sec', style:'margin-left:auto', onclick: () => ov.remove()}, 'Готово')));
+      el('a',{class:'btn sec', target:'_blank', rel:'noopener', href:'https://wa.me/7' + normPh(phone) + '?text=' + encodeURIComponent(msg)}, 'Открыть WhatsApp'), el('button',{class:'btn sec', style:'margin-left:auto', onclick: () => { ov.remove(); if (onDone) onDone(); }}, onDone ? 'Отправил → следующий' : 'Готово'), onDone ? el('button',{class:'btn sec', onclick: () => ov.remove()}, 'Стоп') : null));
   ov.append(box); document.body.append(ov);
 }
+const invited = new Set();
 function parentsTab() {
   const W = el('div');
   W.append(el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Родители и доступ'), el('button',{class:'btn', style:'margin-left:auto', onclick: () => { pf = {name:'', phone:'', sids:[]}; render(); }}, '＋ Добавить родителя')),
     el('p',{class:'muted small', style:'margin:8px 0 0'},'Заведите родителя: имя, номер и его детей. Система выдаст временный пароль — отправьте его родителю. При первом входе родитель придумает свой. Родитель видит только отмеченных здесь детей.')));
   if (pf) W.append(parentForm());
   const P = S.parents || [];
+  const kidsTxt = p => p.sids.map(id => (sById(id)||{name:''}).name.split(' ')[0]).filter(Boolean).join(', ');
+  const invite = async (p, next) => { const r = await api('account_reset', {id: p.id}); if (!r) return; await load(); showCreds(p.name, r.phone, r.pass, kidsTxt(p), next); };
+  const wait = P.filter(p => !p.last_login && !p.disabled);
+  if (wait.length && can('parents_manage')) { const queue = () => { const q = (S.parents || []).filter(p => !p.last_login && !p.disabled && !invited.has(p.id)); if (!q.length) return toast('Всем отправлено'); invited.add(q[0].id); invite(q[0], queue); };
+    W.append(el('div',{class:'card demo'}, el('div',{class:'hdr'}, el('div',null, el('b',null, `Не заходили: ${wait.length}`), el('div',{class:'small muted'}, 'Нажмите — откроется готовое сообщение с временным паролем для WhatsApp. Отправили → «следующий». Родитель при первом входе сам впишет ФИО и придумает пароль.')),
+      el('button',{class:'btn', style:'margin-left:auto', onclick: queue}, `📲 Пригласить по очереди${invited.size ? ` (отправлено ${invited.size})` : ''}`)))); }
   const t = el('table'); t.append(el('tr',null, el('th',null,'Родитель'), el('th',null,'Номер'), el('th',null,'Дети'), el('th',null,'Пароль'), el('th',null,'Последний вход'), el('th',null,'')));
   P.forEach(p => t.append(el('tr',null, el('td',null,p.name), el('td',{style:'white-space:nowrap'}, p.phone), el('td',null, p.sids.map(id => el('span',{class:'pill p-g', style:'margin:1px 3px 1px 0'}, (sById(id)||{}).name || 'архив'))),
     el('td',null, p.disabled ? el('span',{class:'pill p-bad', title:'Все дети родителя исключены'},'доступ закрыт') : p.temp ? el('span',{class:'pill p-warn'},'временный') : el('span',{class:'pill p-ok'},'свой')), el('td',{class:'small'}, p.last_login ? fmtD(p.last_login) : el('span',{class:'pill p-bad'},'не заходил')),
     el('td',{style:'white-space:nowrap'}, el('button',{class:'btn sec sm', onclick: () => { pf = {id:p.id, name:p.name, phone:p.phone, sids:[...p.sids]}; render(); scrollTo({top:0}); }}, 'Изменить'), ' ',
+      !p.last_login && !p.disabled ? el('button',{class:'btn sm', onclick: () => { invited.add(p.id); invite(p); }}, invited.has(p.id) ? '📲 Ещё раз' : '📲 Пригласить') : null, ' ',
       el('button',{class:'btn sec sm', onclick: async () => { if (!confirm(`Выдать ${p.name} новый временный пароль? Старый перестанет работать.`)) return; const r = await api('account_reset', {id: p.id}); if (r) { await load(); showCreds(p.name, r.phone, r.pass, p.sids.map(id => (sById(id)||{name:''}).name.split(' ')[0]).join(', ')); } }}, 'Сбросить пароль'), ' ',
       el('button',{class:'btn sec sm', onclick: async () => { if (confirm(`Удалить доступ ${p.name}?`) && await api('account_del', {id: p.id})) await reload('Доступ удалён'); }}, '×')))));
   W.append(el('div',{class:'card'}, P.length ? el('div',{class:'tw'}, t) : el('p',{class:'muted'},'Родителей пока нет.')));

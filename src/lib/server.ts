@@ -211,6 +211,10 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       need(me, "Войдите заново");
       if (!me!.temp && !safeEq(await hashPass(String(a.old || ""), me!.salt), me!.pass_hash)) fail(400, "Текущий пароль неверный");
       if (!goodPass(a.pass)) fail(400, "Нужно минимум 6 символов: и буквы, и цифры");
+      // родитель, заведённый только по номеру, при первом входе пишет своё ФИО
+      const nm = String(a.name ?? "").trim().replace(/\s+/g, " ").slice(0, 80);
+      if (me!.role === "parent" && /^Родитель:/.test(me!.name)) need(nm.split(" ").length >= 2 && nm.length >= 5 && !/^Родитель:/.test(nm), "Впишите ваше имя и фамилию");
+      if (me!.role === "parent" && nm) await D.prepare("UPDATE accounts SET name = ? WHERE id = ?").bind(nm, me!.id).run();
       if (safeEq(await hashPass(a.pass, me!.salt), me!.pass_hash)) fail(400, "Новый пароль совпадает со старым");
       const h = await makeHash(a.pass); const token = hex(rnd(32));
       await D.batch([
