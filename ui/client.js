@@ -211,7 +211,7 @@ function parentView(s) {
   w.append(el('h1',null,s.name), el('p',{class:'muted'}, `Группа ${s.group} · Zerdeli, Гагарина 93`));
   w.append(heroCard(s, mm => ((S.groupAvg || []).find(x => x.group === grpOf(s, mm) && x.month === mm) || {}).avg ?? null));
   w.append(activityCard(s, null));
-  if (S.schedule) w.append(scheduleCard(S.schedule, s.group));
+  { const pg = (S.grid && S.grid.blocks || []).length ? parentGrid(s.group) : null; if (pg) w.append(pg); else if (S.schedule) w.append(scheduleCard(S.schedule, s.group)); }
   // предметы
   w.append(el('h2',{style:'margin:22px 0 4px'},'Предметы'), el('p',{class:'muted small', style:'margin:0 0 10px'},'Нажмите на предмет — внутри результаты по темам и советы.'));
   w.append(subjGrid(s, k => { pSubj = k; pOpen = null; render(); scrollTo({top:0}); }));
@@ -301,18 +301,18 @@ function commentEl(c, forParent) {
 }
 
 // ================= УЧИТЕЛЬ =================
-let tState = {tab:'cards', group:null, month:null, sid:null};
+let tState = {tab:'today', group:null, month:null, sid:null};
 function teacherView(embedded) {
   const w = el('div',{class: embedded ? '' : 'wrap'});
   const gs = groups(); if (!tState.group || !gs.includes(tState.group)) tState.group = gs[0];
   if (!embedded) w.append(el('h1',null, S.me.name), el('p',{class:'muted'}, can('all_subjects') ? 'Все предметы' : 'Ваши предметы: ' + (S.me.subj.map(k => SNAME[k]).join(', ') || 'не назначены — обратитесь к администратору')));
   if (!gs.length) { w.append(el('div',{class:'card muted'},'Учеников пока нет. Администратор добавляет их во вкладке «Ученики».')); return w; }
   const tabs = el('div',{class:'tabs'});
-  const TT = [...(embedded ? [] : [['cards','🧑‍🎓 Карточки учеников','students_view'], ['sched','🗓 Расписание',null]]), ['test','📝 Месячный тест','scores_edit'],['qtest','📷 Тест по вопросам','qtests_write'],['lessons','📚 Пройденные темы','lessons_write'],['comments','💬 Комментарии','comments_write'],['group','📊 Моя группа',null]].filter(x => !x[2] || can(x[2]));
+  const TT = [...(embedded ? [] : [...(DEMO ? [] : [['today','✅ Уроки сегодня','lessons_write']]), ['cards','🧑‍🎓 Карточки учеников','students_view'], ['sched','🗓 Расписание',null]]), ['test','📝 Месячный тест','scores_edit'],['qtest','📷 Тест по вопросам','qtests_write'],['lessons','📚 Пройденные темы','lessons_write'],['comments','💬 Комментарии','comments_write'],['group','📊 Моя группа',null]].filter(x => !x[2] || can(x[2]));
   if (!TT.some(x => x[0] === tState.tab)) tState.tab = TT[0][0];
   TT.forEach(([k, l]) => tabs.append(el('button',{class: tState.tab === k ? 'on' : '', onclick: () => { if (k === 'cards') cState.view = 'list'; tState.tab = k; render(); }}, l)));
   const gsel = el('select',{class:'in', style:'width:auto', onchange: e => { tState.group = e.target.value; tState.sid = null; render(); }}); gs.forEach(g => gsel.append(el('option',{value:g, selected: g === tState.group ? '' : null}, g)));
-  w.append(tabs); if (tState.tab === 'cards') { w.append(studentCards()); return w; } if (tState.tab === 'sched') { w.append(scheduleTab()); return w; }
+  w.append(tabs); if (tState.tab === 'today') { w.append(todayTab()); return w; } if (tState.tab === 'cards') { w.append(studentCards()); return w; } if (tState.tab === 'sched') { w.append(scheduleTab()); return w; }
   w.append(el('div',{style:'margin-bottom:12px'}, el('span',{class:'muted'},'Группа: '), gsel));
   const kids = (S.students || []).filter(s => s.group === tState.group);
   ({test: testEntry, qtest: qtestTab, lessons: lessonsTab, comments: commentDesk, group: groupStats})[tState.tab](kids).forEach ? null : null;
@@ -422,7 +422,7 @@ function lessonsTab(kids) {
   const j = el('div',{class:'card'}); j.append(el('h2',null,`Журнал тем: ${tState.group}`));
   if (!ls.length) j.append(el('p',{class:'muted'},'Пока ни одной темы.'));
   else { const tb = el('table'); tb.append(el('tr',null, el('th',null,'Дата'), el('th',null,'Предмет'), el('th',null,'Тема'), el('th',{class:'n'},'Были'), el('th',null,'Пропустили'), el('th',null,'ДЗ'), el('th',null,'')));
-    ls.forEach(l => { const miss = kids.filter(s => !l.sids.includes(s.id)); tb.append(el('tr',null, el('td',null,fmtD(l.date)), el('td',null,SNAME[l.subj]), el('td',null, el('b',null,l.topic), l.vis ? null : el('span',{class:'pill p-g', style:'margin-left:6px'},'скрыто')), el('td',{class:'n'}, `${kids.length - miss.length}/${kids.length}`), el('td',null, miss.length ? miss.map(s => s.name.split(' ')[0]).join(', ') : '—'), el('td',{class:'small'}, l.hw || '—'),
+    ls.forEach(l => { const miss = kids.filter(s => !l.sids.includes(s.id)); tb.append(el('tr',null, el('td',null,fmtD(l.date)), el('td',null,SNAME[l.subj]), el('td',null, el('b',null,l.topic || '— тема не указана —'), l.time ? el('span',{class:'muted small'}, ' ' + l.time) : null, l.vis ? null : el('span',{class:'pill p-g', style:'margin-left:6px'},'скрыто')), el('td',{class:'n'}, `${kids.length - miss.length}/${kids.length}`), el('td',null, miss.length ? miss.map(s => s.name.split(' ')[0]).join(', ') : '—'), el('td',{class:'small'}, l.hw || '—'),
       el('td',{style:'white-space:nowrap'}, el('button',{class:'btn sm', onclick: () => { lessonOpen = l.id; render(); scrollTo({top:0}); }}, '✎ Оценки и ДЗ' + ((S.files || []).some(f => f.lesson_id === l.id) ? ' 📎' : '')), ' ', (l.author_id === S.me.id || S.me.owner || can('staff_manage')) ? el('button',{class:'btn sec sm', onclick: async () => { if (confirm('Удалить запись о теме?') && await api('lesson_del', {id: l.id})) await reload('Удалено'); }}, '×') : null))); });
     j.append(el('div',{class:'tw'}, tb)); }
   W.append(j);
@@ -523,7 +523,7 @@ function uploadFlow(subs) {
 }
 
 // ================= АДМИН =================
-let aState = {tab:'cards'};
+let aState = {tab:'today'};
 function adminView() {
   const w = el('div',{class:'wrap'}); w.append(el('h1',null, `${S.me.roleName} · Гагарина 93`));
   const St = S.students || [];
@@ -536,11 +536,11 @@ function adminView() {
   [['Учеников', St.length, `${groups().length} групп`], [`Заполнено · ${m ? MON(m).toLowerCase() : ''}`, St.length && m ? Math.round(fillN/(St.length*6)*100) + '%' : '—', `${fillN} из ${St.length*6} оценок`], ['Родители в системе', (S.parents||[]).length, `заходили: ${(S.parents||[]).filter(p=>p.last_login).length} · детей без родителя: ${noParent.length}`], ['Комментарии за месяц', S.comments.filter(c => c.date >= mStart).length, `без комментария: ${St.filter(s => !S.comments.some(c => c.student_id === s.id && c.date >= mStart)).length} детей`], ['В зоне риска', risk.length, 'упали на 100+ или ниже 600']].forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
   if (can('reports_view')) w.append(k);
   const tabs = el('div',{class:'tabs'});
-  const T = [['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['sched','🗓 Расписание', true],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
+  const T = [['today','✅ Уроки сегодня', !DEMO && (can('lessons_write') || can('reports_view'))],['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['sched','🗓 Расписание', true],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
   if (!T.some(x => x[0] === aState.tab)) aState.tab = T[0][0];
   T.forEach(([kk,l]) => tabs.append(el('button',{class: aState.tab === kk ? 'on' : '', onclick: () => { if (kk === 'cards') cState.view = 'list'; aState.tab = kk; render(); }}, l)));
   w.append(tabs);
-  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab, roles: rolesTab, cards: studentCards, churn: churnTab, sched: scheduleTab}[aState.tab]();
+  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab, roles: rolesTab, cards: studentCards, churn: churnTab, sched: scheduleTab, today: todayTab}[aState.tab]();
   w.append(V); return w;
 }
 function riskList() {
@@ -1243,9 +1243,9 @@ function planEditor(subj, group) {
 }
 // ---------- учитель: урок — посещение, оценки 1–10, файлы, сданные работы
 let lessonOpen = null;
-function lessonEditor(l, kids) {
+function lessonEditor(l, kids, onClose) {
   const c = el('div',{class:'card', style:'border-color:var(--lime)'});
-  c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, `${fmtD(l.date)} · ${SNAME[l.subj]} · ${l.topic}`), el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { lessonOpen = null; render(); }}, 'Закрыть')));
+  c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, onClose ? 'Посещаемость, оценки, материалы' : `${fmtD(l.date)} · ${SNAME[l.subj]} · ${l.topic || 'тема не указана'}`), onClose ? null : el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { lessonOpen = null; render(); }}, 'Закрыть')));
   if (l.hw) c.append(el('p',null, el('b',null,'ДЗ: '), l.hw));
   // материалы
   const fs = (S.files || []).filter(f => f.lesson_id === l.id && f.kind === 'lesson');
@@ -1377,7 +1377,7 @@ function scheduleCard(sch, group) {
   c.append(el('div',{class:'tw', style:'margin-top:8px'}, schedTable(sh, group, hasMine && schState.mine)));
   return c;
 }
-function scheduleTab() {
+function rawScheduleTab() {
   const W = el('div'); const ed = can('students_manage') || can('settings_manage');
   if (ed) {
     const c = el('div',{class:'card'}); const fi = el('input',{type:'file', accept:'.xlsx,.csv', style:'display:none'});
@@ -1441,5 +1441,306 @@ function stopicPanel(l, s) {
   box.append(el('div',{class:'hdr', style:'margin-top:8px'}, cb));
   return box;
 }
+
+// ================= РАСПИСАНИЕ ПО ЯЧЕЙКАМ · УРОКИ СЕГОДНЯ · ОТМЕТКА =================
+const DAYN = ['', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+const DAYL = ['', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
+const KZN = s => normQ(s).replace(/ә/g,'а').replace(/ғ/g,'г').replace(/қ/g,'к').replace(/ң/g,'н').replace(/ө/g,'о').replace(/[ұү]/g,'у').replace(/һ/g,'х').replace(/і/g,'и');
+const DAYW = [[1,['дуйсен','понед']],[2,['сейсен','вторн']],[3,['сарсен','сред']],[4,['бейсен','четв']],[5,['жума','пятн']],[6,['сенби','субб']],[7,['жексен','воскр']]];
+const DAYS2 = {пн:1, вт:2, ср:3, чт:4, пт:5, сб:6, вс:7};
+const dayOf = v => { const n = KZN(v).replace(/[^a-zа-я]/g, ''); if (!n) return 0; if (DAYS2[n]) return DAYS2[n]; const f = DAYW.find(([, ps]) => ps.some(p => n.startsWith(p))); return f ? f[0] : 0; };
+const SUBJW = [['math',['матем']],['eng',['агылш','англ']],['kaz',['казак','казах']],['rus',['орыс','рус']],['nat',['жаратылыс','естеств']],['sandyq',['сандык','логик']]];
+const subjOf = t => { const n = KZN(t); const f = SUBJW.find(([, ps]) => ps.some(p => n.startsWith(p))); return f ? f[0] : null; };
+const isTime = v => /^\s*\d{1,2}[:.]\d{2}/.test(String(v || ''));
+const tStart = t => { const m = String(t || '').match(/(\d{1,2})[:.](\d{2})/); return m ? (+m[1]) * 60 + (+m[2]) : 9999; };
+function cellInfo(v) {
+  const text = String(v || '').trim(); if (!text || /^[—–\-\s.]*$/.test(text)) return null;
+  const lines = text.split('\n').map(x => x.trim()).filter(Boolean);
+  const par = (text.match(/\(([^)]+)\)/) || [])[1];
+  const subjText = lines[0].replace(/\(.*$/, '').trim() || lines[0];
+  const teacher = (par || (lines[1] && !subjOf(lines[1]) ? lines[1] : '') || '').trim();
+  return { text, subjText, subj: subjOf(subjText), teacher };
+}
+function teacherOf(tok, subj) {
+  const st = (S.staff || []);
+  if (tok) { const k = KZN(tok).split(' ')[0]; if (!k) return null; return st.find(x => KZN(x.name).split(' ').some(w => w === k)) || st.find(x => KZN(x.name).split(' ').some(w => w.startsWith(k) || k.startsWith(w) && w.length > 3)) || null; }
+  if (!subj) return null; const c = st.filter(x => (x.subj || []).includes(subj)); return c.length === 1 ? c[0] : null;
+}
+// Excel → блоки «группа × неделя». Лист учителей пропускаем: он строится из блоков сам.
+function parseGrid(sheets) {
+  const blocks = [];
+  sheets.forEach(sh => {
+    if (/мұғал|мугал|учител|teacher/i.test(sh.name)) return;
+    let label = '', cur = null;
+    sh.rows.forEach(row => {
+      const cells = row.map(x => String(x || '').trim()); const filled = cells.filter(Boolean);
+      const dcols = {}; cells.forEach((c, k) => { const d = dayOf(c); if (d && !(k === 0 && isTime(c))) dcols[k] = d; });
+      if (Object.keys(dcols).length >= 3) { cur = { id: 'b' + blocks.length, label: label || sh.name, grp: '', shift: sh.name, dcols, days: [...new Set(Object.values(dcols))].sort(), times: [], cells: {} }; blocks.push(cur); return; }
+      const tc = cells.findIndex(isTime);
+      if (cur && tc >= 0 && tc < Math.min(...Object.keys(cur.dcols).map(Number))) {
+        const ti = cur.times.push(cells[tc].replace(/\s+/g, '').replace(/[-‐-]/g, '–')) - 1;
+        Object.entries(cur.dcols).forEach(([k, d]) => { if (cells[k] && !/^[—–\-\s.]*$/.test(cells[k])) cur.cells[d + '|' + ti] = cells[k]; });
+        return;
+      }
+      if (filled.length === 1 && !/^(аптасына|в неделю|түсі|цвет)/i.test(filled[0]) && !isTime(filled[0])) { label = filled[0].split('|')[0].trim(); cur = null; }
+      else if (filled.length) cur = cur && cur.times.length ? null : cur;
+    });
+  });
+  const ok = blocks.filter(b => { const vs = Object.values(b.cells); return b.times.length && vs.length && vs.filter(v => (cellInfo(v) || {}).subj).length >= vs.length * 0.4; });
+  ok.forEach((b, i) => { delete b.dcols; b.id = 'b' + i; });
+  return ok;
+}
+const gGrade = s => (String(s).match(/\d+/) || [''])[0];
+const gShift = s => { const n = KZN(s); return /тан|утр/.test(n) ? 'am' : /тус|обед|кейин|вечер/.test(n) ? 'pm' : ''; };
+const gRu = s => /(^|[^а-я])(ро|орыс|рус)/.test(KZN(s));
+function suggestGroups(blocks) {
+  const gs = groups().filter(g => normQ(g) !== 'без группы'); const used = new Set(blocks.map(b => b.grp).filter(Boolean));
+  blocks.forEach(b => { if (b.grp) return; const ex = gs.find(g => !used.has(g) && normQ(g) === normQ(b.label)); if (ex) { b.grp = ex; used.add(ex); } });
+  blocks.forEach(b => { if (b.grp) return;
+    const sh = gShift(b.shift) || gShift(b.label), ru = gRu(b.label), gr = gGrade(b.label);
+    const c = gs.filter(g => !used.has(g) && gGrade(g) === gr && gRu(g) === ru && (!gShift(g) || !sh || gShift(g) === sh)).sort((x, y) => (gShift(y) === sh) - (gShift(x) === sh) || x.localeCompare(y));
+    if (c[0]) { b.grp = c[0]; b.auto = true; used.add(c[0]); } });
+  return blocks;
+}
+const gridBlocks = () => (S.grid && S.grid.blocks) || [];
+const dowOf = d => new Date(d + 'T00:00:00Z').getUTCDay() || 7;
+const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+function slotsOn(date) {
+  const dw = dowOf(date), out = [];
+  gridBlocks().forEach(b => b.times.forEach((t, ti) => { const ci = cellInfo(b.cells[dw + '|' + ti]); if (ci) out.push({ b, t, ti, ...ci, acc: teacherOf(ci.teacher, ci.subj) }); }));
+  return out.sort((x, y) => tStart(x.t) - tStart(y.t) || (x.b.grp || x.b.label).localeCompare(y.b.grp || y.b.label));
+}
+const nameHas = (name, tok) => { const k = KZN(tok).split(' ')[0]; return !!k && KZN(name).split(' ').some(w => w === k || (w.length > 3 && (w.startsWith(k) || k.startsWith(w)))); };
+const slotMine = sl => sl.teacher ? nameHas(S.me.name, sl.teacher) : !!sl.subj && (S.me.subj || []).includes(sl.subj) && !sl.acc;
+const canMark = subj => !!subj && can('lessons_write') && (can('all_subjects') || (S.me.subj || []).includes(subj));
+const slotLessonOf = (sl, date) => (S.lessons || []).find(l => l.date === date && l.grp === sl.b.grp && l.subj === sl.subj && l.time === sl.t);
+const attOf = (l, sid) => !l ? null : l.sids.includes(sid) ? 'p' : (S.abs || []).some(a => a.lesson_id === l.id && a.student_id === sid) ? 'a' : null;
+const kidsOfGrp = g => (S.students || []).filter(s => s.group === g && !s.paused).sort((a, b) => a.name.localeCompare(b.name));
+
+let dState = { date: today, all: null, open: null, cmt: null };
+async function markAtt(sl, date, sids, status) {
+  const r = await api('att_mark', { date, subj: sl.subj, group: sl.b.grp, time: sl.t, sids, status });
+  if (!r) return;
+  let l = (S.lessons || []).find(x => x.id === r.id);
+  if (!l) { l = { id: r.id, date, subj: sl.subj, grp: sl.b.grp, time: sl.t, topic: '', hw: '', vis: true, sids: [], author_id: S.me.id }; (S.lessons = S.lessons || []).unshift(l); }
+  S.abs = (S.abs || []).filter(a => !(a.lesson_id === l.id && sids.includes(a.student_id)));
+  l.sids = l.sids.filter(x => !sids.includes(x));
+  if (status === 'p') l.sids.push(...sids); else if (status === 'a') sids.forEach(sid => S.abs.push({ lesson_id: l.id, student_id: sid }));
+  render();
+}
+async function openSlotLesson(sl, date) {
+  let l = slotLessonOf(sl, date);
+  if (!l) { const r = await api('slot_lesson', { date, subj: sl.subj, group: sl.b.grp, time: sl.t }); if (!r) return; await load(); l = (S.lessons || []).find(x => x.id === r.id); }
+  if (l) { dState.open = l.id; render(); scrollTo({ top: 0 }); }
+}
+function todayTab() {
+  const W = el('div');
+  if (dState.open) { const l = (S.lessons || []).find(x => x.id === dState.open); if (l) return lessonPage(l); dState.open = null; }
+  if (!gridBlocks().length) { W.append(el('div',{class:'card'}, el('h2',null,'Уроки на день'), el('p',{class:'muted'}, 'Расписание ещё не загружено. ' + (can('students_manage') || can('settings_manage') ? 'Загрузите Excel во вкладке «🗓 Расписание».' : 'Администратор загружает его во вкладке «🗓 Расписание».')))); return W; }
+  const mineOnly = dState.all == null ? !(S.me.owner || ADMIN_PERMS.some(can)) : !dState.all;
+  const date = dState.date, all = slotsOn(date), list = mineOnly ? all.filter(slotMine) : all;
+  const nav = el('div',{class:'hdr daynav'},
+    el('button',{class:'btn sec sm', onclick: () => { dState.date = addDays(date, -1); render(); }}, '‹'),
+    el('b',{style:'font-size:17px'}, `${DAYL[dowOf(date)]}, ${fmtD(date)}`),
+    el('button',{class:'btn sec sm', onclick: () => { dState.date = addDays(date, 1); render(); }}, '›'),
+    date !== today ? el('button',{class:'btn sec sm', onclick: () => { dState.date = today; render(); }}, 'Сегодня') : null,
+    el('div',{class:'seg', style:'margin-left:auto'}, el('button',{class: mineOnly ? 'on' : '', onclick: () => { dState.all = false; render(); }}, 'Мои уроки'), el('button',{class: mineOnly ? '' : 'on', onclick: () => { dState.all = true; render(); }}, 'Все уроки')));
+  W.append(el('div',{class:'card'}, nav, el('p',{class:'muted small', style:'margin:8px 0 0'}, 'Отметьте, кто пришёл: ✓ был, ✗ нет. Нажмите «Открыть урок» — там тема, оценки 1–10, файлы ДЗ и комментарий за этот день.')));
+  if (!list.length) W.append(el('div',{class:'card muted'}, mineOnly && all.length ? `У вас в этот день уроков нет. Всего уроков в центре: ${all.length} — нажмите «Все уроки».` : 'В этот день уроков по расписанию нет.'));
+  list.forEach(sl => W.append(slotCard(sl, date)));
+  return W;
+}
+function slotCard(sl, date) {
+  const c = el('div',{class:'card slot'}); const l = slotLessonOf(sl, date);
+  const kids = sl.b.grp ? kidsOfGrp(sl.b.grp) : [];
+  const st = kids.map(s => attOf(l, s.id)); const np = st.filter(x => x === 'p').length, na = st.filter(x => x === 'a').length, nq = st.filter(x => !x).length;
+  c.append(el('div',{class:'hdr', style:'align-items:flex-start'},
+    el('div',null, el('div',{class:'slot-t'}, sl.t), el('div',null, el('b',{style:'font-size:16px'}, sl.b.grp || sl.b.label), ' · ', sl.subj ? SNAME[sl.subj] : sl.subjText),
+      el('div',{class:'muted small'}, (sl.acc ? sl.acc.name : sl.teacher || 'учитель не указан') + (sl.b.grp && normQ(sl.b.label) !== normQ(sl.b.grp) ? ` · по расписанию: ${sl.b.label}` : ''))),
+    kids.length ? el('div',{class:'slot-cnt'}, el('span',{class:'pill p-ok'}, `✓ ${np}`), el('span',{class:'pill p-bad'}, `✗ ${na}`), nq ? el('span',{class:'pill p-g'}, `не отмечено ${nq}`) : null) : null));
+  if (l && l.topic) c.append(el('p',{class:'small', style:'margin:6px 0 0'}, el('b',null,'Тема: '), l.topic));
+  if (!sl.b.grp) { c.append(el('p',{class:'muted small'}, `Группа «${sl.b.label}» не привязана к ученикам. Администратор привязывает её: «🗓 Расписание» → «✎ Редактировать».`)); return c; }
+  if (!sl.subj) { c.append(el('p',{class:'muted small'}, `«${sl.subjText}» — не из списка предметов кабинета, отметка не ведётся.`)); return c; }
+  if (!kids.length) { c.append(el('p',{class:'muted small'}, `В группе «${sl.b.grp}» нет учеников.`)); return c; }
+  const ok = canMark(sl.subj), future = date > today;
+  if (future) c.append(el('p',{class:'muted small'}, 'Урок ещё не прошёл — отметка откроется в день урока.'));
+  const lst = el('div',{class:'att'});
+  kids.forEach((s, i) => { const v = st[i];
+    lst.append(el('div',{class:'att-r ' + (v || 'q')}, el('span',{class:'att-n'}, s.name),
+      el('button',{class:'ab p' + (v === 'p' ? ' on' : ''), disabled: !ok || future ? '' : null, title:'Был', onclick: () => markAtt(sl, date, [s.id], v === 'p' ? null : 'p')}, '✓'),
+      el('button',{class:'ab a' + (v === 'a' ? ' on' : ''), disabled: !ok || future ? '' : null, title:'Не был', onclick: () => markAtt(sl, date, [s.id], v === 'a' ? null : 'a')}, '✗'))); });
+  c.append(lst);
+  if (ok && !future) c.append(el('div',{class:'hdr', style:'margin-top:10px'},
+    nq ? el('button',{class:'btn sec sm', onclick: () => markAtt(sl, date, kids.filter((s, i) => !st[i]).map(s => s.id), 'p')}, `✓ Остальные пришли (${nq})`) : null,
+    el('button',{class:'btn sm', style:'margin-left:auto', onclick: () => openSlotLesson(sl, date)}, 'Открыть урок → тема, оценки, комментарий')));
+  else if (l) c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { dState.open = l.id; render(); scrollTo({top:0}); }}, 'Открыть урок')));
+  return c;
+}
+function lessonPage(l) {
+  const W = el('div'); const kids = kidsOfGrp(l.grp); const back = () => { dState.open = null; dState.cmt = null; render(); };
+  W.append(el('div',{class:'hdr', style:'margin-bottom:10px'}, el('button',{class:'btn sec sm', onclick: back}, '← К урокам дня'), el('span',{class:'muted'}, `${DAYL[dowOf(l.date)]}, ${fmtD(l.date)}${l.time ? ' · ' + l.time : ''} · ${l.grp} · ${SNAME[l.subj]}`)));
+  const ok = canMark(l.subj);
+  const f = el('div',{class:'card'}); f.append(el('h2',null, 'Тема урока'));
+  const plt = (S.plan || []).filter(p => p.subj === l.subj && p.grp === l.grp);
+  const opts = () => [...plt.filter(p => !p.done_at || p.title === l.topic).map(p => ({ v: p.title, hint: 'из программы' })), ...topicsFor(l.subj).map(v => ({ v, hint: '' }))].filter((x, i, a) => a.findIndex(y => y.v === x.v) === i);
+  const tc = combo({ value: l.topic || '', placeholder: 'Тема урока — начните вводить или выберите из программы', options: opts, allowNew: false, style:'flex:1;min-width:240px' });
+  const hw = inp({type:'text', value: l.hw || '', placeholder:'Домашнее задание (необязательно)'}); const vis = el('input',{type:'checkbox', checked: l.vis !== false ? '' : null});
+  if (!l.topic) f.append(el('p',{class:'muted small', style:'margin-top:0'}, 'Пока тема не вписана, урок не виден родителям. Посещаемость уже сохранена.'));
+  f.append(el('div',{class:'hdr'}, tc), hw, el('div',{class:'hdr'}, el('label',{style:'display:flex;gap:6px;align-items:center'}, vis, 'Показать родителям'),
+    ok ? el('button',{class:'btn', style:'margin-left:auto', onclick: async () => { const t = tc.input.value.trim(); if (t.length < 2) return toast('Впишите тему'); const pl = plt.find(p => normQ(p.title) === normQ(t));
+      if (await api('lesson_upd', { id: l.id, topic: t, hw: hw.value, vis: vis.checked, plan_id: pl ? pl.id : null })) await reload('Тема сохранена'); }}, 'Сохранить тему') : null));
+  W.append(f);
+  W.append(lessonEditor(l, kids, back));
+  // комментарии за этот день
+  const cc = el('div',{class:'card'}); cc.append(el('h2',null, `Комментарии за ${fmtD(l.date)}`), el('p',{class:'muted small', style:'margin-top:0'}, '«Родителю» — увидит родитель этого ребёнка. «Внутренний» — только сотрудники.'));
+  kids.forEach(s => {
+    const mine = (S.comments || []).filter(c => c.student_id === s.id && (c.lesson_id === l.id || (!c.lesson_id && c.date === l.date)));
+    const row = el('div',{class:'row', style:'display:block'});
+    row.append(el('div',{class:'hdr'}, el('b',null, s.name), can('comments_write') ? el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { dState.cmt = dState.cmt === s.id ? null : s.id; render(); }}, dState.cmt === s.id ? 'Скрыть' : '💬 Написать') : null));
+    mine.forEach(c => row.append(commentEl(c, false)));
+    if (dState.cmt === s.id) {
+      const ty = el('select',{class:'in', style:'width:auto'}); Object.entries(CTYPE).forEach(([k, v]) => ty.append(el('option',{value:k}, v[0])));
+      const vs = el('select',{class:'in', style:'width:auto'}, el('option',{value:'parent'},'Родителю'), el('option',{value:'internal'},'Внутренний'));
+      const tx = el('textarea',{class:'in', rows:3, placeholder:'Что было на уроке, что получилось, над чем поработать дома…'});
+      row.append(el('div',{class:'hdr'}, ty, vs), tx, el('div',{class:'hdr'}, el('button',{class:'btn', style:'margin-left:auto', onclick: async () => {
+        if (await api('comment_add', { sid: s.id, type: ty.value, vis: vs.value, text: tx.value, date: l.date, lesson_id: l.id })) { dState.cmt = null; await reload('Комментарий сохранён'); } }}, 'Сохранить')));
+      setTimeout(() => tx.focus(), 0);
+    }
+    cc.append(row);
+  });
+  W.append(cc);
+  return W;
+}
+
+// ---------- просмотр расписания
+let gState = { view: 'groups', grp: '', draft: null, name: '' };
+const SUBJC = { math:'#E8F4FF', eng:'#FFF1E0', kaz:'#EAF7E6', rus:'#F3EAFE', nat:'#E6F7F4', sandyq:'#FFF7D6' };
+function gridTable(b, opts = {}) {
+  const t = el('table',{class:'sched grid'}); const days = b.days && b.days.length ? b.days : [1,2,3,4,5,6];
+  t.append(el('tr',null, el('th',null,'Время'), ...days.map(d => el('th',{class: opts.hlDay === d ? 'hl' : ''}, DAYN[d]))));
+  b.times.forEach((tm, ti) => t.append(el('tr',null, el('th',{class:'tm'}, tm), ...days.map(d => { const ci = cellInfo(b.cells[d + '|' + ti]);
+    return el('td',{class: opts.hlDay === d ? 'hl' : '', style: ci && ci.subj ? `background:${SUBJC[ci.subj]}` : ''}, ci ? [el('div',{class:'cs'}, ci.subj ? SNAME[ci.subj] : ci.subjText), ci.teacher ? el('div',{class:'ct'}, ci.teacher) : null] : ''); }))));
+  return t;
+}
+function blockHead(b) {
+  return el('div',{class:'hdr', style:'margin-bottom:6px'}, el('h3',{style:'margin:0'}, b.grp || b.label),
+    b.grp && normQ(b.grp) !== normQ(b.label) ? el('span',{class:'muted small'}, `по расписанию: ${b.label}`) : null,
+    b.shift ? el('span',{class:'pill p-g'}, b.shift) : null,
+    !b.grp ? el('span',{class:'pill p-warn'}, 'не привязана к ученикам') : null);
+}
+function teacherGrid(blocks) {
+  const T = {};
+  blocks.forEach(b => b.times.forEach((tm, ti) => Object.keys(b.cells).forEach(k => { const [d, i] = k.split('|').map(Number); if (i !== ti) return; const ci = cellInfo(b.cells[k]); if (!ci) return;
+    const acc = teacherOf(ci.teacher, ci.subj); const name = acc ? acc.name : ci.teacher || '— без учителя —';
+    const x = T[name] = T[name] || { name, acc, times: new Set(), days: new Set(), cells: {} }; x.times.add(tm); x.days.add(d);
+    const key = d + '|' + tm; x.cells[key] = (x.cells[key] ? x.cells[key] + '\n' : '') + `${b.grp || b.label}${ci.subj ? '' : ' · ' + ci.subjText}`; })));
+  return Object.values(T).sort((a, b) => (b.acc ? 1 : 0) - (a.acc ? 1 : 0) || a.name.localeCompare(b.name)).map(x => {
+    const times = [...x.times].sort((a, b) => tStart(a) - tStart(b)), days = [1,2,3,4,5,6,7].filter(d => x.days.has(d) || d < 7);
+    const t = el('table',{class:'sched grid'}); t.append(el('tr',null, el('th',null,'Время'), ...days.map(d => el('th',null, DAYN[d]))));
+    times.forEach(tm => t.append(el('tr',null, el('th',{class:'tm'}, tm), ...days.map(d => el('td',null, x.cells[d + '|' + tm] || '')))));
+    const n = Object.values(x.cells).reduce((a, v) => a + v.split('\n').length, 0);
+    return el('div',{class:'card'}, el('div',{class:'hdr'}, el('h3',{style:'margin:0'}, x.name), el('span',{class:'muted small'}, `${n} уроков в неделю`), x.acc ? null : el('span',{class:'pill p-warn'}, 'нет такого сотрудника в кабинете')), el('div',{class:'tw'}, t));
+  });
+}
+function gridViewer() {
+  const W = el('div'); const blocks = gridBlocks();
+  const sg = el('div',{class:'seg'}); [['groups','По группам'],['teachers','По учителям'], ...(S.schedule ? [['file','Как в файле']] : [])].forEach(([k, l]) => sg.append(el('button',{class: gState.view === k ? 'on' : '', onclick: () => { gState.view = k; render(); }}, l)));
+  const gsel = el('select',{class:'in', style:'width:auto;margin:0', onchange: e => { gState.grp = e.target.value; render(); }}, el('option',{value:''}, 'Все группы'), ...blocks.map(b => el('option',{value: b.id, selected: gState.grp === b.id ? '' : null}, (b.grp || b.label) + (b.shift ? ' · ' + b.shift : ''))));
+  W.append(el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, '🗓 Расписание'), el('span',{class:'muted small'}, `обновлено ${fmtD(String(S.grid.updated || '').slice(0, 10))}`)), el('div',{class:'hdr', style:'margin-top:8px'}, sg, gState.view === 'groups' ? gsel : null)));
+  if (gState.view === 'file' && S.schedule) { W.append(scheduleCard(S.schedule, null)); return W; }
+  if (gState.view === 'teachers') { W.append(...teacherGrid(blocks)); return W; }
+  blocks.filter(b => !gState.grp || b.id === gState.grp).forEach(b => W.append(el('div',{class:'card'}, blockHead(b), el('div',{class:'tw'}, gridTable(b, { hlDay: dowOf(today) })))));
+  return W;
+}
+function parentGrid(group) {
+  const bs = gridBlocks().filter(b => b.grp === group); if (!bs.length) return null;
+  const c = el('div',{class:'card'}); c.append(el('h2',null,'🗓 Расписание группы'));
+  bs.forEach(b => { if (bs.length > 1 && b.shift) c.append(el('p',{class:'muted small', style:'margin:8px 0 4px'}, b.shift)); c.append(el('div',{class:'tw'}, gridTable(b, { hlDay: dowOf(today) }))); });
+  return c;
+}
+
+// ---------- редактор: правка ячеек, копировать/вставить как в Excel
+function parseTSV(txt) {
+  const rows = []; let row = [], cur = '', q = false; txt = txt.replace(/\r\n?/g, '\n');
+  for (let i = 0; i < txt.length; i++) { const ch = txt[i];
+    if (q) { if (ch === '"' && txt[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+    else if (ch === '"' && cur === '') q = true; else if (ch === '\t') { row.push(cur); cur = ''; } else if (ch === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; } else cur += ch; }
+  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+const toTSV = rows => rows.map(r => r.map(v => /[\t\n"]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v).join('\t')).join('\n');
+const blockMatrix = b => { const days = b.days.length ? b.days : [1,2,3,4,5,6]; return [['Время', ...days.map(d => DAYL[d])], ...b.times.map((tm, ti) => [tm, ...days.map(d => b.cells[d + '|' + ti] || '')])]; };
+function pasteInto(b, r0, c0, txt) {
+  let m = parseTSV(txt); if (!m.length) return false;
+  if (m[0].some(dayOf) && r0 === 0) m = m.slice(1);                                  // вставили вместе с шапкой дней
+  const days = b.days.length ? b.days : (b.days = [1,2,3,4,5,6]);
+  m.forEach((row, i) => { const ti = r0 + i; while (b.times.length <= ti) b.times.push('');
+    row.forEach((v, j) => { const c = c0 + j; v = String(v).trim(); if (c === 0) { if (v) b.times[ti] = v; return; } const d = days[c - 1]; if (!d) return;
+      if (v && !/^[—–\-\s.]*$/.test(v)) b.cells[d + '|' + ti] = v; else delete b.cells[d + '|' + ti]; }); });
+  return true;
+}
+function cellCheck(ta, v) { const ci = cellInfo(v); ta.classList.toggle('bad', !!ci && !ci.subj); ta.classList.toggle('noteach', !!ci && !!ci.subj && !!ci.teacher && !teacherOf(ci.teacher, ci.subj)); ta.title = !ci ? '' : !ci.subj ? 'Предмет не распознан — отметки по этому уроку не будет' : ci.teacher && !teacherOf(ci.teacher, ci.subj) ? `Учитель «${ci.teacher}» не найден среди сотрудников` : ''; }
+function removeRow(b, ti) { const nc = {}; Object.entries(b.cells).forEach(([k, v]) => { const [d, i] = k.split('|').map(Number); if (i < ti) nc[k] = v; else if (i > ti) nc[d + '|' + (i - 1)] = v; }); b.cells = nc; b.times.splice(ti, 1); }
+function gridEditor() {
+  const D = gState.draft; const W = el('div');
+  const save = async () => { const bad = D.blocks.filter(b => !b.grp).length;
+    if (bad && !confirm(`${bad} групп(ы) не привязаны к ученикам — по ним не будет отметки посещаемости. Всё равно сохранить?`)) return;
+    if (await api('grid_save', { name: D.name, blocks: D.blocks.map(({ auto, ...b }) => b) })) { gState.draft = null; await reload('Расписание сохранено'); } };
+  W.append(el('div',{class:'card sticky-bar'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, '✎ Редактирование расписания'),
+    el('button',{class:'btn sec', style:'margin-left:auto', onclick: () => { if (confirm('Выйти без сохранения?')) { gState.draft = null; render(); } }}, 'Отмена'), el('button',{class:'btn', onclick: save}, '💾 Сохранить на сайт')),
+    el('p',{class:'muted small', style:'margin:8px 0 0'}, 'В ячейке пишите «Предмет (Учитель)», например «Математика (Қыдырәлі)». Можно копировать ячейки прямо из Excel или Google Таблиц и вставлять сюда (Ctrl+V / ⌘V) — таблица заполнится начиная с выбранной ячейки, строки добавятся сами. Красная рамка — предмет не распознан, оранжевая — учителя нет среди сотрудников.')));
+  if (D.blocks.some(b => b.auto)) W.append(el('div',{class:'demo'}, '🔎 Группы учеников подобраны автоматически (отмечены «автоподбор») — проверьте, что каждая строка расписания привязана к правильной группе.'));
+  D.blocks.forEach((b, bi) => {
+    const c = el('div',{class:'card'});
+    const lab = inp({type:'text', value: b.label, placeholder:'Название в расписании', style:'flex:1;min-width:200px;margin:0'}); lab.addEventListener('input', () => b.label = lab.value);
+    const shf = inp({type:'text', value: b.shift, placeholder:'Смена (утро / после обеда)', style:'width:190px;margin:0'}); shf.addEventListener('input', () => b.shift = shf.value);
+    const gc = combo({ value: b.grp, placeholder:'Группа учеников', options: groupOptions, allowNew: false, style:'width:220px', onPick: v => { b.grp = v; b.auto = false; render(); } });
+    gc.input.addEventListener('change', () => { if (!gc.input.value.trim()) { b.grp = ''; b.auto = false; render(); } });
+    c.append(el('div',{class:'hdr'}, lab, shf),
+      el('div',{class:'hdr', style:'margin-top:6px'}, el('span',{class:'small'}, 'Ученики из группы:'), gc, b.auto ? el('span',{class:'pill p-warn'}, 'автоподбор') : null, !b.grp ? el('span',{class:'pill p-bad'}, 'не привязана') : null,
+        el('span',{style:'margin-left:auto'}),
+        el('button',{class:'btn sec sm', title:'Скопировать таблицу — вставьте в другую группу или в Excel', onclick: async () => { try { await navigator.clipboard.writeText(toTSV(blockMatrix(b))); toast('Таблица скопирована — вставьте Ctrl+V в нужную ячейку'); } catch (e) { toast('Браузер не дал доступ к буферу обмена'); } }}, '📋 Копировать'),
+        el('button',{class:'btn sec sm', onclick: () => { const nb = JSON.parse(JSON.stringify(b)); nb.id = 'b' + Date.now().toString(36); nb.grp = ''; nb.auto = false; nb.label = b.label + ' (копия)'; D.blocks.splice(bi + 1, 0, nb); render(); }}, '⧉ Дублировать'),
+        bi > 0 ? el('button',{class:'btn sec sm', title:'Выше', onclick: () => { D.blocks.splice(bi - 1, 0, D.blocks.splice(bi, 1)[0]); render(); }}, '↑') : null,
+        el('button',{class:'btn sec sm', onclick: () => { if (confirm(`Удалить «${b.grp || b.label}» из расписания?`)) { D.blocks.splice(bi, 1); render(); } }}, '✕')));
+    const days = b.days.length ? b.days : (b.days = [1,2,3,4,5,6]);
+    const dsel = el('div',{class:'hdr small', style:'margin:6px 0'}, 'Дни:', ...[1,2,3,4,5,6,7].map(d => { const cb = el('input',{type:'checkbox', checked: days.includes(d) ? '' : null}); cb.addEventListener('change', () => { b.days = cb.checked ? [...new Set([...b.days, d])].sort() : b.days.filter(x => x !== d); render(); }); return el('label',{style:'display:flex;gap:3px;align-items:center'}, cb, DAYN[d]); }));
+    c.append(dsel);
+    const t = el('table',{class:'sched gedit'}); t.append(el('tr',null, el('th',null,'Время'), ...days.map(d => el('th',null, DAYN[d])), el('th',null,'')));
+    const onPaste = (r0, c0) => e => { const txt = (e.clipboardData || window.clipboardData).getData('text'); if (!/[\t\n]/.test(txt.replace(/\n$/, '')) && !/^".*"$/s.test(txt)) return; e.preventDefault(); if (pasteInto(b, r0, c0, txt)) { render(); toast('Вставлено'); } };
+    b.times.forEach((tm, ti) => {
+      const ti0 = inp({type:'text', value: tm, placeholder:'08:00–09:00', style:'width:110px;margin:0'}); ti0.addEventListener('input', () => b.times[ti] = ti0.value.trim()); ti0.addEventListener('paste', onPaste(ti, 0));
+      t.append(el('tr',null, el('td',null, ti0), ...days.map((d, di) => { const k = d + '|' + ti; const ta = el('textarea',{class:'gcell', rows:2}); ta.value = b.cells[k] || ''; cellCheck(ta, ta.value);
+        ta.addEventListener('input', () => { const v = ta.value.trim(); if (v) b.cells[k] = ta.value; else delete b.cells[k]; cellCheck(ta, v); }); ta.addEventListener('paste', onPaste(ti, di + 1)); return el('td',null, ta); }),
+        el('td',null, el('button',{class:'x', title:'Удалить строку', onclick: () => { removeRow(b, ti); render(); }}, '×'))));
+    });
+    c.append(el('div',{class:'tw'}, t), el('button',{class:'btn sec sm', style:'margin-top:6px', onclick: () => { b.times.push(''); render(); }}, '＋ Строка времени'));
+    W.append(c);
+  });
+  W.append(el('div',{class:'hdr'}, el('button',{class:'btn sec', onclick: () => { D.blocks.push({ id: 'b' + Date.now().toString(36), label: 'Новая группа', grp: '', shift: '', days: [1,2,3,4,5,6], times: ['08:00–09:00', '09:00–10:00', '10:00–11:00'], cells: {} }); render(); }}, '＋ Добавить группу'),
+    el('button',{class:'btn', style:'margin-left:auto', onclick: save}, '💾 Сохранить на сайт')));
+  return W;
+}
+function scheduleTab() {
+  const W = el('div'); const ed = can('students_manage') || can('settings_manage');
+  if (gState.draft && ed) return gridEditor();
+  if (schState.preview) return rawScheduleTab();
+  if (ed) {
+    const fi = el('input',{type:'file', accept:'.xlsx,.csv', style:'display:none'});
+    fi.addEventListener('change', async () => { const f = fi.files[0]; fi.value = ''; if (!f) return;
+      try { const sheets = await readSheetFile(f); const blocks = parseGrid(sheets);
+        if (blocks.length) { gState.draft = { name: f.name, blocks: suggestGroups(blocks) }; gState.rawSheets = sheets; toast(`Распознано групп: ${blocks.length}. Проверьте и сохраните.`); }
+        else { schState.preview = sheets; schState.name = f.name; schState.sheet = 0; toast('Таблицу не удалось разобрать по группам — сохраним как картинку файла'); }
+        render(); } catch (e) { toast(String(e.message || e)); } });
+    W.append(el('div',{class:'card'}, el('h2',null,'Расписание'), el('p',{class:'muted small'}, 'Загрузите Excel — сайт сам разберёт группы, дни, время, предметы и учителей. Потом можно править прямо здесь, как в таблице. У учителя на главной появятся его уроки на сегодня с отметкой учеников, у родителя — расписание группы ребёнка.'),
+      fi, el('div',{class:'hdr'}, el('button',{class:'btn', onclick: () => fi.click()}, '📊 Загрузить Excel'),
+        gridBlocks().length ? el('button',{class:'btn sec', onclick: () => { gState.draft = { name: S.grid.name || '', blocks: JSON.parse(JSON.stringify(gridBlocks())) }; render(); }}, '✎ Редактировать') : el('button',{class:'btn sec', onclick: () => { gState.draft = { name: '', blocks: [] }; render(); }}, '✎ Заполнить вручную'))));
+  }
+  if (gridBlocks().length) W.append(gridViewer());
+  else if (S.schedule) W.append(scheduleCard(S.schedule, null));
+  else if (!ed) W.append(el('div',{class:'card muted'}, 'Администратор ещё не загрузил расписание.'));
+  return W;
+}
+
 load();
 })();

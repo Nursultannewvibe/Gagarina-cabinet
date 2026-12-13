@@ -73,6 +73,8 @@ export async function state(D: D1Database, me: Acc | null) {
   if (me.role !== "parent" && !me.owner && !me.onboarded) return { me: { ...meOut, needOnboarding: true } };
   const sch = await D.prepare("SELECT name, data, updated FROM schedule WHERE key = 'main'").first<{ name: string; data: string; updated: string }>();
   const schedule = sch ? { name: sch.name, updated: sch.updated, sheets: JSON.parse(sch.data) } : null;
+  const gr = await D.prepare("SELECT data, updated FROM schedule WHERE key = 'grid'").first<{ data: string; updated: string }>();
+  const grid = gr ? { updated: gr.updated, ...JSON.parse(gr.data) } : null;
   if (me.role === "parent") {
     const kids = (await D.prepare("SELECT s.id, s.name, s.grp, s.weak FROM students s JOIN parent_kids pk ON pk.student_id = s.id WHERE pk.parent_id = ? AND s.archived = 0").bind(me.id).all()).results as any[];
     const ids = kids.map(k => k.id);
@@ -83,7 +85,7 @@ export async function state(D: D1Database, me: Acc | null) {
     // среднее по группе — только агрегат, без чужих имён
     const avg = grps.length ? (await D.prepare(`SELECT t.grp, t.month, AVG(t.total) AS a FROM (SELECT student_id, month, MAX(grp) AS grp, SUM(val) AS total, COUNT(val) AS n FROM scores GROUP BY student_id, month) t WHERE t.grp IN (${ph(grps)}) AND t.n = 6 GROUP BY t.grp, t.month`).bind(...grps).all()).results as any[] : [];
     const comments = ids.length ? (await D.prepare(`SELECT c.id, c.student_id, c.type, c.text, c.date, c.read, a.name AS author FROM comments c LEFT JOIN accounts a ON a.id = c.author_id WHERE c.vis = 'parent' AND c.student_id IN (${ph(ids)}) ORDER BY c.date DESC, c.id DESC`).bind(...ids).all()).results : [];
-    const lessons = grps.length ? (await D.prepare(`SELECT id, date, subj, grp, topic, hw, plan_id FROM lessons WHERE vis = 1 AND grp IN (${ph(grps)}) ORDER BY date DESC LIMIT 200`).bind(...grps).all()).results as any[] : [];
+    const lessons = grps.length ? (await D.prepare(`SELECT id, date, subj, grp, topic, hw, plan_id FROM lessons WHERE vis = 1 AND topic != '' AND grp IN (${ph(grps)}) ORDER BY date DESC LIMIT 200`).bind(...grps).all()).results as any[] : [];
     const att = lessons.length && ids.length ? (await D.prepare(`SELECT lesson_id, student_id FROM lesson_att WHERE lesson_id IN (${ph(lessons)}) AND student_id IN (${ph(ids)})`).bind(...lessons.map(l => l.id), ...ids).all()).results as any[] : [];
     const plan = grps.length ? (await D.prepare(`SELECT id, subj, grp, ord, title, done_at FROM plan_topics WHERE grp IN (${ph(grps)}) ORDER BY subj, ord, id`).bind(...grps).all()).results as any[] : [];
     const lmarks = lessons.length && ids.length ? (await D.prepare(`SELECT lesson_id, student_id, hw, act FROM lesson_marks WHERE lesson_id IN (${ph(lessons)}) AND student_id IN (${ph(ids)})`).bind(...lessons.map(l => l.id), ...ids).all()).results as any[] : [];
@@ -93,7 +95,7 @@ export async function state(D: D1Database, me: Acc | null) {
     const savg = grps.length ? (await D.prepare(`SELECT sc.grp, sc.month, sc.subj, AVG(sc.val) AS a FROM scores sc WHERE sc.grp IN (${ph(grps)}) GROUP BY sc.grp, sc.month, sc.subj`).bind(...grps).all()).results as any[] : [];
     const qt = ids.length ? (await D.prepare(`SELECT q.id, q.subj, q.title, q.month, q.topics, q.fix, m.student_id, m.marks FROM qtests q JOIN qmarks m ON m.qtest_id = q.id WHERE q.published = 1 AND m.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
     return {
-      schedule,
+      schedule, grid: grid ? { ...grid, blocks: (grid.blocks || []).filter((b: any) => b.grp && grps.includes(b.grp)) } : null,
       me: meOut, months,
       kids: kids.map(k => ({ id: k.id, name: k.name, group: k.grp, weak: JSON.parse(k.weak), mgrp: Object.fromEntries(hist.filter(h => h.student_id === k.id).map(h => [h.month, h.grp])),
         months: Object.fromEntries([...pub].map(m => [m, SUBJ.map(sj => { const r = scores.find(x => x.student_id === k.id && x.month === m && x.subj === sj); return r ? r.val : null; })]).filter(([, v]) => (v as any[]).some(x => x != null))),
@@ -127,7 +129,8 @@ export async function state(D: D1Database, me: Acc | null) {
     lessons: lessons.map(l => ({ ...l, sids: JSON.parse(l.sids || "[]"), vis: !!l.vis })),
     qtests: qtests.map(q => ({ ...q, topics: JSON.parse(q.topics), fix: JSON.parse(q.fix), published: !!q.published, marks: Object.fromEntries(qm.filter(m => m.qtest_id === q.id).map(m => [m.student_id, m.marks])) })),
   };
-  out.schedule = schedule;
+  out.schedule = schedule; out.grid = grid;
+  out.abs = (await D.prepare("SELECT lesson_id, student_id FROM lesson_abs").all()).results;
   out.sfiles = (await D.prepare("SELECT id, student_id, kind, name, mime, size, note, created FROM student_files ORDER BY created").all()).results;
   out.stopics = (await D.prepare("SELECT st.student_id, st.plan_id, st.lesson_id, st.pct, st.date, p.title, p.subj, p.grp FROM student_topics st JOIN plan_topics p ON p.id = st.plan_id").all()).results;
   out.plan = (await D.prepare("SELECT id, subj, grp, ord, title, done_at FROM plan_topics ORDER BY subj, grp, ord, id").all()).results;
@@ -257,7 +260,9 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       need(String(a.text || "").trim().length >= 3, "Напишите комментарий");
       need(["praise", "work", "hw", "beh"].includes(a.type) && ["parent", "internal"].includes(a.vis), "Неверные данные");
       need(await D.prepare("SELECT 1 FROM students WHERE id = ? AND archived = 0").bind(a.sid).first(), "Ученик не найден");
-      await D.prepare("INSERT INTO comments (student_id, author_id, type, text, vis, date) VALUES (?, ?, ?, ?, ?, ?)").bind(a.sid, M.id, a.type, String(a.text).trim().slice(0, 2000), a.vis, today()).run();
+      const cd = /^\d{4}-\d{2}-\d{2}$/.test(a.date) && a.date <= today() ? a.date : today();
+      const lid = a.lesson_id && await D.prepare("SELECT 1 FROM lessons WHERE id = ?").bind(a.lesson_id).first() ? Number(a.lesson_id) : null;
+      await D.prepare("INSERT INTO comments (student_id, author_id, type, text, vis, date, lesson_id) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(a.sid, M.id, a.type, String(a.text).trim().slice(0, 2000), a.vis, cd, lid).run();
       return { ok: true };
     }
     case "ai_review": return aiJob(D, M, () => aiReview(D, M, a));
@@ -308,7 +313,8 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       const l = await D.prepare("SELECT subj FROM lessons WHERE id = ?").bind(a.lesson_id).first<{ subj: string }>(); need(l, "Урок не найден");
       need(can(M, "lessons_write") && canSubj(M, l!.subj), "Это не ваш предмет");
       need(await D.prepare("SELECT 1 FROM students WHERE id = ?").bind(a.sid).first(), "Ученик не найден");
-      if ("present" in a) await D.prepare(a.present ? "INSERT OR IGNORE INTO lesson_att (lesson_id, student_id) VALUES (?, ?)" : "DELETE FROM lesson_att WHERE lesson_id = ? AND student_id = ?").bind(a.lesson_id, a.sid).run();
+      if ("present" in a) await D.batch([D.prepare(a.present ? "INSERT OR IGNORE INTO lesson_att (lesson_id, student_id) VALUES (?, ?)" : "DELETE FROM lesson_att WHERE lesson_id = ? AND student_id = ?").bind(a.lesson_id, a.sid),
+        D.prepare(a.present ? "DELETE FROM lesson_abs WHERE lesson_id = ? AND student_id = ?" : "INSERT OR IGNORE INTO lesson_abs (lesson_id, student_id) VALUES (?, ?)").bind(a.lesson_id, a.sid)]);
       const v = (x: unknown) => x === null || x === "" ? null : Number.isInteger(Number(x)) && Number(x) >= 1 && Number(x) <= 10 ? Number(x) : (fail(400, "Оценка — от 1 до 10"), null);
       if ("hw" in a || "act" in a) {
         const cur = await D.prepare("SELECT hw, act FROM lesson_marks WHERE lesson_id = ? AND student_id = ?").bind(a.lesson_id, a.sid).first<{ hw: number | null; act: number | null }>();
@@ -439,6 +445,44 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       if (exists && exists.n > 0 && !a.merge) return { ok: false, exists: exists.n };
       // переименовываем везде, где хранится группа: ученики, история оценок, уроки, программа, тесты
       await D.batch(["UPDATE students SET grp = ? WHERE grp = ?", "UPDATE scores SET grp = ? WHERE grp = ?", "UPDATE lessons SET grp = ? WHERE grp = ?", "UPDATE plan_topics SET grp = ? WHERE grp = ?", "UPDATE qtests SET grp = ? WHERE grp = ?"].map(q => D.prepare(q).bind(to, from)));
+      return { ok: true };
+    }
+    case "grid_save": {
+      need(can(M, "students_manage") || can(M, "settings_manage"), "Нет права менять расписание");
+      const tm = (x: unknown) => String(x ?? "").trim().slice(0, 20);
+      const blocks = (Array.isArray(a.blocks) ? a.blocks : []).slice(0, 60).map((b: any, i: number) => {
+        const times = (Array.isArray(b.times) ? b.times : []).slice(0, 20).map(tm);
+        const days = (Array.isArray(b.days) ? b.days : [1, 2, 3, 4, 5, 6]).map(Number).filter((d: number) => d >= 1 && d <= 7).slice(0, 7);
+        const cells: Record<string, string> = {};
+        for (const [k, v] of Object.entries(b.cells || {})) { const m = /^(\d)\|(\d{1,2})$/.exec(k); const val = String(v ?? "").trim().slice(0, 120); if (m && +m[2] < times.length && val) cells[k] = val; }
+        return { id: String(b.id || "b" + i).replace(/[^\w-]/g, "").slice(0, 20) || "b" + i, label: String(b.label || "").trim().slice(0, 120), grp: String(b.grp || "").trim().slice(0, 80), shift: String(b.shift || "").trim().slice(0, 60), days, times, cells };
+      }).filter((b: any) => b.times.length);
+      const data = JSON.stringify({ blocks }); need(data.length < 400000, "Расписание слишком большое");
+      await D.prepare("INSERT INTO schedule (key, name, data, by_id, updated) VALUES ('grid', ?, ?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET name = excluded.name, data = excluded.data, by_id = excluded.by_id, updated = excluded.updated").bind(String(a.name || "").slice(0, 120), data, M.id).run();
+      return { ok: true };
+    }
+    case "slot_lesson": return { ok: true, id: await slotLesson(D, M, a) };
+    case "att_mark": {
+      const id = await slotLesson(D, M, a);
+      const sids = (Array.isArray(a.sids) ? a.sids : [a.sid]).map(Number).filter(Number.isInteger).slice(0, 100); need(sids.length, "Нет учеников");
+      const st = a.status === "p" || a.status === "a" ? a.status : null;
+      await D.batch(sids.flatMap((sid: number) => [
+        D.prepare("DELETE FROM lesson_att WHERE lesson_id = ? AND student_id = ?").bind(id, sid),
+        D.prepare("DELETE FROM lesson_abs WHERE lesson_id = ? AND student_id = ?").bind(id, sid),
+        ...(st ? [D.prepare(`INSERT OR IGNORE INTO ${st === "p" ? "lesson_att" : "lesson_abs"} (lesson_id, student_id) SELECT ?, id FROM students WHERE id = ?`).bind(id, sid)] : []),
+      ]));
+      return { ok: true, id };
+    }
+    case "lesson_upd": {
+      const l = await D.prepare("SELECT subj, grp, date FROM lessons WHERE id = ?").bind(a.id).first<{ subj: string; grp: string; date: string }>(); need(l, "Урок не найден");
+      need(can(M, "lessons_write") && canSubj(M, l!.subj), "Это не ваш предмет");
+      const topic = String(a.topic ?? "").trim().slice(0, 200);
+      await D.prepare("UPDATE lessons SET topic = ?, hw = ?, vis = ? WHERE id = ?").bind(topic, String(a.hw ?? "").slice(0, 500), a.vis === false ? 0 : 1, a.id).run();
+      if (topic) {
+        const pt = await D.prepare("SELECT id FROM plan_topics WHERE subj = ? AND grp = ? AND lower(title) = lower(?) ORDER BY done_at IS NOT NULL, ord LIMIT 1").bind(l!.subj, l!.grp, topic).first<{ id: number }>();
+        const pid = a.plan_id ? Number(a.plan_id) : pt?.id;
+        if (pid) await D.batch([D.prepare("UPDATE lessons SET plan_id = ? WHERE id = ?").bind(pid, a.id), D.prepare("UPDATE plan_topics SET done_at = COALESCE(done_at, ?) WHERE id = ? AND subj = ? AND grp = ?").bind(l!.date, pid, l!.subj, l!.grp)]);
+      }
       return { ok: true };
     }
     case "schedule_save": {
@@ -600,6 +644,19 @@ const AI_SCHEMA = {
   },
   required: ["summary", "priorities", "teacher_note", "parent_message_ru", "parent_message_kz"],
 };
+// Урок из расписания: один на (дата, группа, предмет, время). Создаётся при первой отметке.
+async function slotLesson(D: D1Database, M: Acc, a: any): Promise<number> {
+  need(can(M, "lessons_write"), "Нет права отмечать уроки");
+  need(SUBJ.includes(a.subj) && canSubj(M, a.subj), "Это не ваш предмет");
+  const date = String(a.date || ""); need(/^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today(), "Неверная дата (будущие уроки отмечать нельзя)");
+  const grp = String(a.group || "").trim(); need(grp, "Группа не привязана к расписанию");
+  const time = String(a.time || "").trim().slice(0, 20); need(time, "Нет времени урока");
+  const ex = await D.prepare("SELECT id FROM lessons WHERE date = ? AND grp = ? AND subj = ? AND time = ?").bind(date, grp, a.subj, time).first<{ id: number }>();
+  if (ex) return ex.id;
+  const r = await D.prepare("INSERT INTO lessons (date, subj, grp, topic, hw, vis, author_id, time) VALUES (?, ?, ?, '', '', 1, ?, ?)").bind(date, a.subj, grp, M.id, time).run();
+  return Number(r.meta.last_row_id);
+}
+
 const SUBJ_RU: Record<string, string> = { math: "Математика", sandyq: "Сандық сипаттама (логика)", nat: "Жаратылыстану (естествознание)", eng: "Английский язык", kaz: "Казахский язык", rus: "Русский язык" };
 const num = (v: unknown, lo = 0, hi = 1500) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : null; };
 const str = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u001f]/g, " ").slice(0, n);
