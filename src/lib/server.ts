@@ -719,10 +719,10 @@ ${JSON.stringify(inp)}`;
       txt = JSON.stringify({ summary: "Тестовый разбор.", priorities: [{ topic: inp.topics[0].topic, why: "w", plan_2weeks: "p", home_10min: "h" }, { topic: "Выдуманная тема", why: "w", plan_2weeks: "p", home_10min: "h" }], teacher_note: "t", parent_message_ru: "Ваш ребёнок молодец.", parent_message_kz: "Балаңыз жақсы." });
       (globalThis as any).__lastAiPrompt = prompt;
     } else {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key! }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", responseSchema: AI_SCHEMA, temperature: 0.3 } }) });
+      const r = await geminiFast(D, key!, model, { contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", responseSchema: AI_SCHEMA, temperature: 0.3 } });
       if (r.status === 429) fail(429, "Лимит ИИ на сегодня исчерпан, попробуйте позже.");
       const j: any = await r.json().catch(() => ({}));
-      if (!r.ok) { const msg = String(j?.error?.message || "").slice(0, 200); console.log("ai_review gemini error", r.status, msg); fail(424, "ИИ не ответил (" + r.status + "): " + msg); }
+      if (!r.ok) { const msg = String(j?.error?.message || "").slice(0, 200); console.log("ai_review gemini error", r.status, msg); fail(424, r.status >= 500 ? "Gemini сейчас перегружен у Google — попробуйте через минуту" : "ИИ не ответил (" + r.status + "): " + msg); }
       txt = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
     }
     try { parsed = JSON.parse(txt.replace(/^\s*```json|```\s*$/g, "")); } catch { err = "bad json"; parsed = null; }
@@ -787,7 +787,7 @@ async function planParse(D: D1Database, M: Acc, a: any) {
   const r = await geminiFast(D, key, model, body);
   if (r.status === 429) fail(429, "Лимит ИИ на сегодня исчерпан, попробуйте позже.");
   const j: any = await r.json().catch(() => ({}));
-  if (!r.ok) fail(424, "ИИ не ответил: " + String(j?.error?.message || r.status).slice(0, 200));
+  if (!r.ok) fail(424, r.status >= 500 ? "Gemini сейчас перегружен у Google — попробуйте через минуту" : "ИИ не ответил: " + String(j?.error?.message || r.status).slice(0, 200));
   const txt = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
   let parsed: any; try { parsed = JSON.parse(txt.replace(/^\s*```json|```\s*$/g, "")); } catch { fail(424, "ИИ вернул непонятный ответ — попробуйте фото чётче или вставьте текст"); }
   const topics = (Array.isArray(parsed.topics) ? parsed.topics : []).map((x: unknown) => String(x).trim().slice(0, 200)).filter((x: string) => x.length >= 2).slice(0, 150);
@@ -805,7 +805,7 @@ async function lessonMsg(D: D1Database, M: Acc, a: any) {
   const map: string[] = [];
   for (const n of names) { const re = new RegExp(`(^|[^\\p{L}])(${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?=[^\\p{L}]|$)`, "giu"); text = text.replace(re, (_m, pre) => { map.push(n); return `${pre}[У${map.length}]`; }); }
   const back = (t: string) => t.replace(/\[У(\d+)\]/g, (m, i) => map[+i - 1] || m);
-  const lang = a.lang === "ru" ? "на русском" : a.lang === "both" ? "на казахском, затем тот же текст на русском" : "на казахском (живым разговорным языком, короткими фразами, без калек с русского)";
+  const lang = a.lang === "ru" ? "на русском" : a.lang === "both" ? "на казахском, затем тот же текст на русском" : "на казахском: живым разговорным языком, как пишет учитель в чат родителей; короткие фразы; простое приветствие вроде «Сәлеметсіз бе, ата-аналар!» — без книжных зачинов «Ардақты/Құрметті ата-аналар»; без калек с русского и без лишних слов вроде «арнайы»";
   const subjName = SUBJ_RU[l.subj] || l.subj;
   const key = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>())?.value;
   if (!key || key === "MOCK") {
@@ -820,7 +820,7 @@ async function lessonMsg(D: D1Database, M: Acc, a: any) {
   const r = await geminiFast(D, key, await fastModel(D), { contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.4 } });
   if (r.status === 429) fail(429, "Лимит ИИ на сегодня исчерпан, попробуйте позже.");
   const j: any = await r.json().catch(() => ({}));
-  if (!r.ok) fail(424, "ИИ не ответил: " + String(j?.error?.message || r.status).slice(0, 200));
+  if (!r.ok) fail(424, r.status >= 500 ? "Gemini сейчас перегружен у Google — попробуйте через минуту" : "ИИ не ответил: " + String(j?.error?.message || r.status).slice(0, 200));
   const raw = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
   let out = ""; try { out = String(JSON.parse(raw.replace(/^\s*```json|```\s*$/g, "")).text || ""); } catch { out = raw; }
   need(out.trim(), "ИИ вернул пустой ответ — попробуйте ещё раз");
@@ -882,13 +882,21 @@ async function fastModel(D: D1Database) {
   const m = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_fast_model'").first<{ value: string }>())?.value;
   return m || "gemini-3.5-flash-lite";
 }
-// если быстрая модель недоступна для ключа — повторяем на основной
+// Если быстрая модель недоступна или перегружена у Google (503 «high demand», 500) — ждём и повторяем,
+// затем переключаемся на основную модель. Так учитель не видит временных сбоев Google.
 async function geminiFast(D: D1Database, key: string, model: string, body: unknown) {
   const call = (m: string) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(body) });
-  let r = await call(model);
-  if (r.status === 404 || r.status === 400) {
-    const main = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>())?.value || "gemini-3.5-flash";
-    if (main !== model) { console.log("fast model unavailable, fallback", r.status); r = await call(main); }
+  const busy = (st: number) => st === 503 || st === 500 || st === 502 || st === 504;
+  const main = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>())?.value || "gemini-3.5-flash";
+  const plan = [model, model, ...(main !== model ? [main, main] : [model])];
+  let r: Response | null = null;
+  for (let i = 0; i < plan.length; i++) {
+    if (i) await new Promise(res => setTimeout(res, 1500 * i));
+    r = await call(plan[i]);
+    if (r.ok) return r;
+    if (r.status === 404 || r.status === 400) { if (plan[i] === main) return r; const j = plan.indexOf(main, i + 1); if (j < 0) return r; i = j - 1; continue; }
+    if (!busy(r.status)) return r;
+    console.log("gemini busy", plan[i], r.status);
   }
-  return r;
+  return r!;
 }
