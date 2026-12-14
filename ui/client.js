@@ -422,7 +422,7 @@ function lessonsTab(kids) {
   }}, 'Сохранить тему')));
   W.append(f);
   const ls = S.lessons.filter(l => l.grp === tState.group && subs.includes(l.subj));
-  const lo = lessonOpen && ls.find(l => l.id === lessonOpen); if (lo) W.append(lessonEditor(lo, kids));
+  const lo = lessonOpen && ls.find(l => l.id === lessonOpen); if (lo) { W.append(lessonEditor(lo, kids)); if (canMark(lo.subj)) W.append(lessonMsgCard(lo)); }
   const j = el('div',{class:'card'}); j.append(el('h2',null,`Журнал тем: ${tState.group}`));
   if (!ls.length) j.append(el('p',{class:'muted'},'Пока ни одной темы.'));
   else { const tb = el('table'); tb.append(el('tr',null, el('th',null,'Дата'), el('th',null,'Предмет'), el('th',null,'Тема'), el('th',{class:'n'},'Были'), el('th',null,'Пропустили'), el('th',null,'ДЗ'), el('th',null,'')));
@@ -1603,6 +1603,7 @@ function lessonPage(l) {
       if (await api('lesson_upd', { id: l.id, topic: t, hw: hw.value, vis: vis.checked, plan_id: pl ? pl.id : null })) await reload('Тема сохранена'); }}, 'Сохранить тему') : null));
   W.append(f);
   W.append(lessonEditor(l, kids, back));
+  if (canMark(l.subj)) W.append(lessonMsgCard(l));
   // комментарии за этот день
   const cc = el('div',{class:'card'}); cc.append(el('h2',null, `Комментарии за ${fmtD(l.date)}`), el('p',{class:'muted small', style:'margin-top:0'}, '«Родителю» — увидит родитель этого ребёнка. «Внутренний» — только сотрудники.'));
   kids.forEach(s => {
@@ -1753,6 +1754,32 @@ function scheduleTab() {
   else if (S.schedule) W.append(scheduleCard(S.schedule, null));
   else if (!ed) W.append(el('div',{class:'card muted'}, 'Администратор ещё не загрузил расписание.'));
   return W;
+}
+
+// ---------- сообщение родителям группы: учитель пишет, Gemini оформляет, учитель проверяет и сам отправляет в WhatsApp
+let msgState = {};
+function lessonMsgCard(l) {
+  const st = msgState[l.id] = msgState[l.id] || { text: '', out: '', lang: 'kk' };
+  const c = el('div',{class:'card'}); c.append(el('h2',null,'📣 Сообщение родителям группы'),
+    el('p',{class:'muted small', style:'margin-top:0'}, 'Напишите как есть: что прошли, что делали на уроке, что задано домой. Gemini оформит красиво, вы проверите и отправите в нужный чат WhatsApp. Имена детей в Gemini не передаются.'));
+  const ta = el('textarea',{class:'in', rows:4, placeholder:'Например: прошли проценты, решали задачи на скидки, у доски хорошо работали. ДЗ: №45–48, повторить таблицу.'}); ta.value = st.text; ta.addEventListener('input', () => st.text = ta.value);
+  const lg = el('select',{class:'in', style:'width:auto;margin:0'}, ...[['kk','Қазақша'],['ru','Русский'],['both','Екі тілде / на двух']].map(([v, t]) => el('option',{value:v, selected: st.lang === v ? '' : null}, t))); lg.addEventListener('change', () => st.lang = lg.value);
+  const go = el('button',{class:'btn', onclick: async () => { if (st.text.trim().length < 5) return toast('Напишите пару слов об уроке'); go.disabled = true; go.textContent = '⏳ Оформляю…';
+    const r = await runJob('lesson_msg', { id: l.id, text: st.text, lang: st.lang }); go.disabled = false; if (r && r.text) { st.out = r.text; render(); } else go.textContent = '✨ Оформить через Gemini'; }}, st.out ? '↻ Оформить заново' : '✨ Оформить через Gemini');
+  c.append(ta, el('div',{class:'hdr'}, lg, go));
+  if (st.out) {
+    const link = location.origin + BASE;
+    const hasFiles = (S.files || []).some(f => f.lesson_id === l.id && f.kind === 'lesson');
+    const tail = `\n\n${hasFiles ? '📎 Файлы ДЗ и ' : '👉 '}оценки — в кабинете Zerdeli:\n${link}`;
+    const out = el('textarea',{class:'in', rows:10}); out.value = st.out; out.addEventListener('input', () => st.out = out.value);
+    const full = () => out.value.trim() + tail;
+    c.append(el('p',{class:'small', style:'margin:10px 0 4px'}, el('b',null,'Проверьте и при необходимости поправьте:')), out,
+      el('p',{class:'muted small', style:'margin:0 0 8px'}, `В конце добавится ссылка: ${link}`),
+      el('div',{class:'hdr'},
+        el('button',{class:'btn', onclick: () => window.open('https://wa.me/?text=' + encodeURIComponent(full()), '_blank')}, '📲 Отправить в WhatsApp — выбрать чат'),
+        el('button',{class:'btn sec', onclick: async () => { try { await navigator.clipboard.writeText(full()); toast('Скопировано'); } catch (e) { toast('Не удалось скопировать'); } }}, '📋 Копировать')));
+  }
+  return c;
 }
 
 load();

@@ -284,6 +284,12 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       return { ok: true, id };
     }
     case "plan_parse": need(can(M, "lessons_write"), "Нет права"); return aiJob(D, M, () => planParse(D, M, a));
+    case "lesson_msg": {
+      const l = await D.prepare("SELECT subj FROM lessons WHERE id = ?").bind(a.id).first<{ subj: string }>(); need(l, "Урок не найден");
+      need(can(M, "lessons_write") && canSubj(M, l!.subj), "Это не ваш предмет");
+      need(String(a.text || "").trim().length >= 5, "Напишите, что было на уроке и что задано");
+      return aiJob(D, M, () => lessonMsg(D, M, a));
+    }
     case "plan_add": {
       need(can(M, "lessons_write") && SUBJ.includes(a.subj) && canSubj(M, a.subj), "Нет права на программу этого предмета");
       const grp = String(a.group || "").trim(); need(grp, "Выберите группу");
@@ -787,6 +793,38 @@ async function planParse(D: D1Database, M: Acc, a: any) {
   const topics = (Array.isArray(parsed.topics) ? parsed.topics : []).map((x: unknown) => String(x).trim().slice(0, 200)).filter((x: string) => x.length >= 2).slice(0, 150);
   need(topics.length, "ИИ не нашёл тем");
   return { ok: true, topics, ai: true };
+}
+
+// ---------- сообщение родителям группы об уроке: учитель пишет как есть, Gemini оформляет.
+// Имена детей в Gemini не уходят: заменяем метками и возвращаем после. Отправляет учитель сам, проверив текст.
+async function lessonMsg(D: D1Database, M: Acc, a: any) {
+  const l = await D.prepare("SELECT id, date, subj, grp, topic, hw, time FROM lessons WHERE id = ?").bind(a.id).first<any>(); need(l, "Урок не найден");
+  let text = String(a.text || "").slice(0, 3000);
+  const kids = (await D.prepare("SELECT name FROM students WHERE grp = ?").bind(l.grp).all<{ name: string }>()).results;
+  const names = [...new Set(kids.flatMap(k => [k.name, ...k.name.split(/\s+/).filter(w => w.length >= 3)]))].sort((x, y) => y.length - x.length);
+  const map: string[] = [];
+  for (const n of names) { const re = new RegExp(`(^|[^\\p{L}])(${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?=[^\\p{L}]|$)`, "giu"); text = text.replace(re, (_m, pre) => { map.push(n); return `${pre}[У${map.length}]`; }); }
+  const back = (t: string) => t.replace(/\[У(\d+)\]/g, (m, i) => map[+i - 1] || m);
+  const lang = a.lang === "ru" ? "на русском" : a.lang === "both" ? "на казахском, затем тот же текст на русском" : "на казахском (живым разговорным языком, короткими фразами, без калек с русского)";
+  const subjName = SUBJ_RU[l.subj] || l.subj;
+  const key = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>())?.value;
+  if (!key || key === "MOCK") {
+    const t = `*${subjName} · ${l.grp}* — ${l.date.split("-").reverse().join(".")}\n${l.topic ? "📘 Тема: " + l.topic + "\n" : ""}\n${back(text)}${l.hw ? "\n\n📝 ДЗ: " + l.hw : ""}`;
+    return { ok: true, text: t, ai: false };
+  }
+  const prompt = `Ты помогаешь учителю учебного центра написать сообщение в WhatsApp-группу родителей. Оформи его ${lang}.
+Данные урока: предмет — ${subjName}; группа — ${l.grp}; дата — ${l.date.split("-").reverse().join(".")}${l.topic ? "; тема — " + l.topic : ""}${l.hw ? "; домашнее задание в журнале — " + l.hw : ""}.
+Заметки учителя (как написал, это главное): """${text}"""
+Правила: 1) только факты из заметок и данных урока, ничего не придумывай; 2) структура: короткое приветствие родителям, строка «предмет · дата», что прошли на уроке, классная работа, домашнее задание (если есть), одна тёплая фраза в конце; 3) форматирование WhatsApp: *жирный* для заголовков строк, 2–4 уместных эмодзи, без markdown-заголовков и без #; 4) метки вида [У1] — это имена детей, оставь их без изменений; 5) не добавляй ссылок и подписи; 6) до 900 символов.
+Ответ строго JSON: {"text":"..."}`;
+  const r = await geminiFast(D, key, await fastModel(D), { contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.4 } });
+  if (r.status === 429) fail(429, "Лимит ИИ на сегодня исчерпан, попробуйте позже.");
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok) fail(424, "ИИ не ответил: " + String(j?.error?.message || r.status).slice(0, 200));
+  const raw = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
+  let out = ""; try { out = String(JSON.parse(raw.replace(/^\s*```json|```\s*$/g, "")).text || ""); } catch { out = raw; }
+  need(out.trim(), "ИИ вернул пустой ответ — попробуйте ещё раз");
+  return { ok: true, text: back(out.trim()).slice(0, 3000), ai: true };
 }
 
 // ---------- файлы ДЗ и материалов урока: загружает учитель, родитель только скачивает. Хранятся в D1 кусками.
