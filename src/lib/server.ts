@@ -119,7 +119,7 @@ export async function state(D: D1Database, me: Acc | null) {
   const lessons = (await D.prepare("SELECT l.*, (SELECT json_group_array(student_id) FROM lesson_att WHERE lesson_id = l.id) AS sids FROM lessons l ORDER BY date DESC").all()).results as any[];
   const qtests = (await D.prepare("SELECT * FROM qtests ORDER BY id").all()).results as any[];
   const qm = (await D.prepare("SELECT * FROM qmarks").all()).results as any[];
-  const staff = (await D.prepare("SELECT a.id, a.role_id, a.owner, a.onboarded, r.name AS role_name, a.name, a.subj, a.last_login, a.temp" + (can(me, "staff_manage") ? ", a.phone" : "") + " FROM accounts a LEFT JOIN roles r ON r.id = a.role_id WHERE a.role != 'parent' ORDER BY a.owner DESC, r.sort, a.name").all()).results as any[];
+  const staff = (await D.prepare("SELECT a.id, a.role_id, a.owner, a.onboarded, a.onb_step, a.onb_at, r.name AS role_name, a.name, a.subj, a.last_login, a.temp" + (can(me, "staff_manage") ? ", a.phone" : "") + " FROM accounts a LEFT JOIN roles r ON r.id = a.role_id WHERE a.role != 'parent' ORDER BY a.owner DESC, r.sort, a.name").all()).results as any[];
   const out: any = {
     me: meOut, months,
     students: students.map(s => ({ id: s.id, name: s.name, group: s.grp, weak: JSON.parse(s.weak), paused: !!s.paused, pauseReason: s.pause_reason, pausedAt: s.paused_at, addedAt: s.added_at,
@@ -229,6 +229,7 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
   if (!me || me.temp) fail(401, "Войдите заново");
   const M = me!;
 
+  if (t === "onboard_step") { need(M && M.role !== "parent", "Нет доступа"); const st = Math.max(0, Math.min(50, Number(a.step) || 0)); await D.prepare("UPDATE accounts SET onb_step = ?, onb_at = datetime('now') WHERE id = ?").bind(st, M!.id).run(); return { ok: true }; }
   if (t === "onboard_done") { need(M && M.role !== "parent", "Нет доступа"); await D.prepare("UPDATE accounts SET onboarded = 1 WHERE id = ?").bind(M!.id).run(); return { ok: true }; }
   if (M && M.role !== "parent" && !M.owner && !M.onboarded) fail(403, "Сначала пройдите обучение — оно откроется при входе.");
   switch (t) {
@@ -488,6 +489,25 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       return { ok: true };
     }
     case "slot_lesson": return { ok: true, id: await slotLesson(D, M, a) };
+    case "slot_claim": {
+      // Учитель сам собирает группу на уроке: из нераспределённых детей своего класса — и сразу отметка «был»
+      const gr = await D.prepare("SELECT data FROM schedule WHERE key = 'grid'").first<{ data: string }>(); need(gr, "Расписание не загружено");
+      const grid = JSON.parse(gr!.data); const b = (grid.blocks || []).find((x: any) => x.id === a.block); need(b, "Строка расписания не найдена");
+      const sh = String(b.shift || "").toLowerCase();
+      const grp = b.grp || [b.label, /таң|утр/.test(sh) ? "утро" : /түс|обед|кейін/.test(sh) ? "после обеда" : ""].filter(Boolean).join(" · ").slice(0, 80);
+      const sids = (Array.isArray(a.sids) ? a.sids : []).map(Number).filter(Number.isInteger).slice(0, 60); need(sids.length, "Отметьте, кто пришёл");
+      const id = await slotLesson(D, M, { ...a, group: grp });
+      const ok: number[] = [];
+      for (const sid of sids) {
+        const st = await D.prepare("SELECT grp FROM students WHERE id = ? AND archived = 0").bind(sid).first<{ grp: string }>();
+        if (!st || !(st.grp === grp || /распредел/i.test(st.grp) || st.grp === "Без группы")) continue;
+        ok.push(sid);
+      }
+      need(ok.length, "Эти дети уже в других группах — перевести может администратор");
+      await D.batch(ok.flatMap(sid => [D.prepare("UPDATE students SET grp = ? WHERE id = ?").bind(grp, sid), D.prepare("DELETE FROM lesson_abs WHERE lesson_id = ? AND student_id = ?").bind(id, sid), D.prepare("INSERT OR IGNORE INTO lesson_att (lesson_id, student_id) VALUES (?, ?)").bind(id, sid)]));
+      if (!b.grp) { b.grp = grp; await D.prepare("UPDATE schedule SET data = ?, updated = datetime('now') WHERE key = 'grid'").bind(JSON.stringify(grid)).run(); }
+      return { ok: true, group: grp, moved: ok.length, skipped: sids.length - ok.length, id };
+    }
     case "att_mark": {
       const id = await slotLesson(D, M, a);
       const sids = (Array.isArray(a.sids) ? a.sids : [a.sid]).map(Number).filter(Number.isInteger).slice(0, 100); need(sids.length, "Нет учеников");
