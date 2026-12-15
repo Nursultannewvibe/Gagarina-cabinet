@@ -93,7 +93,7 @@ export async function state(D: D1Database, me: Acc | null) {
     const stp = ids.length ? (await D.prepare(`SELECT st.student_id, st.plan_id, st.lesson_id, st.pct, st.date, p.title, p.subj, p.grp FROM student_topics st JOIN plan_topics p ON p.id = st.plan_id WHERE st.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
     const ts = ids.length ? (await D.prepare(`SELECT t.student_id, t.subj, t.month, t.source, t.topic, t.pct, t.n, t.ok FROM topic_scores t JOIN months mo ON mo.month = t.month AND mo.published = 1 WHERE t.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
     const savg = grps.length ? (await D.prepare(`SELECT sc.grp, sc.month, sc.subj, AVG(sc.val) AS a FROM scores sc WHERE sc.grp IN (${ph(grps)}) GROUP BY sc.grp, sc.month, sc.subj`).bind(...grps).all()).results as any[] : [];
-    const qt = ids.length ? (await D.prepare(`SELECT q.id, q.subj, q.title, q.month, q.topics, q.fix, m.student_id, m.marks FROM qtests q JOIN qmarks m ON m.qtest_id = q.id WHERE q.published = 1 AND m.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
+    const qt = ids.length ? (await D.prepare(`SELECT q.id, q.subj, q.title, q.month, q.kind, q.date, q.topics, q.fix, m.student_id, m.marks FROM qtests q JOIN qmarks m ON m.qtest_id = q.id WHERE q.published = 1 AND m.student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
     return {
       schedule, grid: grid ? { ...grid, blocks: (grid.blocks || []).filter((b: any) => b.grp && grps.includes(b.grp)) } : null,
       me: meOut, months,
@@ -340,7 +340,10 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       need(can(M, "qtests_write"), "Нет права на тесты по вопросам");
       need(SUBJ.includes(a.subj) && canSubj(M, a.subj), "Это не ваш предмет");
       const tp = (a.topics || []).map((x: unknown) => String(x).slice(0, 200)); need(tp.length >= 3 && tp.length <= 80, "От 3 до 80 вопросов");
-      const r = await D.prepare("INSERT INTO qtests (subj, title, month, grp, topics, published, author_id) VALUES (?, ?, ?, ?, ?, 0, ?)").bind(a.subj, String(a.title || "Тест").slice(0, 150), String(a.month || today().slice(0, 7)), a.group || null, JSON.stringify(tp), M.id).run();
+      const kind = a.kind === "week" ? "week" : "month";
+      const date = kind === "week" && /^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : null; if (kind === "week") need(date, "Укажите дату недельного теста");
+      const month = date ? date.slice(0, 7) : /^\d{4}-\d{2}$/.test(a.month) ? a.month : today().slice(0, 7);
+      const r = await D.prepare("INSERT INTO qtests (subj, title, month, grp, topics, published, author_id, kind, date) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)").bind(a.subj, String(a.title || "Тест").slice(0, 150), month, a.group || null, JSON.stringify(tp), M.id, kind, date).run();
       return { ok: true, id: r.meta.last_row_id };
     }
     case "qmark_set": {
@@ -353,6 +356,19 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
     }
     case "qtest_pub": { need(can(M, "qtests_write"), "Нет права на тесты по вопросам"); const qq = await D.prepare("SELECT subj FROM qtests WHERE id = ?").bind(a.qid).first<{ subj: string }>(); need(!!qq && canSubj(M, qq!.subj), "Это не ваш предмет"); await D.prepare("UPDATE qtests SET published = ? WHERE id = ?").bind(a.pub ? 1 : 0, a.qid).run(); return { ok: true }; }
     case "ocr": need(can(M, "qtests_write"), "Нет права на тесты по вопросам"); return aiJob(D, M, () => ocr(D, a));
+    case "qtest_del": {
+      const q = await D.prepare("SELECT subj, author_id FROM qtests WHERE id = ?").bind(a.qid).first<{ subj: string; author_id: string }>(); need(q, "Тест не найден");
+      need(can(M, "qtests_write") && canSubj(M, q!.subj) && (q!.author_id === M.id || M.owner || can(M, "staff_manage")), "Удалить может автор теста или администратор");
+      await D.batch([D.prepare("DELETE FROM qmarks WHERE qtest_id = ?").bind(a.qid), D.prepare("DELETE FROM qtests WHERE id = ?").bind(a.qid)]);
+      return { ok: true };
+    }
+    case "students_move": {
+      need(can(M, "students_manage"), "Нет права менять группы");
+      const grp = String(a.group || "").trim().replace(/\s+/g, " ").slice(0, 80); need(grp.length >= 2, "Укажите группу");
+      const sids = (Array.isArray(a.sids) ? a.sids : []).map(Number).filter(Number.isInteger).slice(0, 200); need(sids.length, "Выберите учеников");
+      await D.batch(sids.map((id: number) => D.prepare("UPDATE students SET grp = ? WHERE id = ? AND archived = 0").bind(grp, id)));
+      return { ok: true, moved: sids.length };
+    }
     case "job_get": {
       const j = await D.prepare("SELECT status, result, error FROM ai_jobs WHERE id = ? AND by_id = ?").bind(String(a.id || ""), M.id).first<{ status: string; result: string | null; error: string | null }>();
       need(j, "Задача не найдена");
@@ -622,18 +638,19 @@ async function ocr(D: D1Database, a: any) {
   const key = (await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>())?.value;
   if (!key) fail(400, "ИИ не подключён: администратор должен вставить ключ Gemini в «Настройках».");
   const model = await fastModel(D);
-  const imgs = (a.images || []).slice(0, 8) as { mime: string; data: string }[];
-  need(imgs.length, "Загрузите фото теста");
+  const imgs = ((a.images || []).slice(0, 8) as { mime: string; data: string }[]).filter(i => /^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(i.mime));
+  const text = String(a.text || "").slice(0, 30000);
+  need(imgs.length || text.trim(), "Загрузите фото, PDF, Word или Excel с тестом");
   const known = (a.known || []).slice(0, 120).map((x: unknown) => String(x).slice(0, 150));
-  const prompt = `Это фото страниц школьного теста (предмет: ${a.subjName || ""}). Найди все вопросы по порядку номеров.
+  const prompt = `Это ${imgs.length ? "фото/PDF страниц" : "текст"} школьного теста (предмет: ${a.subjName || ""}). Найди все вопросы по порядку номеров.
 Для каждого вопроса определи тему из школьной программы. Если подходит тема из списка — верни её ТОЧНО как в списке. Если не подходит ни одна — придумай короткое название темы (2–6 слов) на языке теста.
 Список известных тем:
 ${known.map((k: string) => "- " + k).join("\n")}
-Ответ строго JSON без пояснений: {"questions":[{"n":1,"topic":"..."}]}`;
+Ответ строго JSON без пояснений: {"questions":[{"n":1,"topic":"..."}]}` + (text ? "\n\nТекст теста:\n" + text : "");
   const body = { contents: [{ parts: [...imgs.map(i => ({ inline_data: { mime_type: i.mime, data: i.data } })), { text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0 } };
   const r = await geminiFast(D, key!, model, body);
   const j: any = await r.json().catch(() => ({}));
-  if (!r.ok) fail(424, "ИИ не ответил: " + (j?.error?.message || r.status));
+  if (!r.ok) fail(424, r.status >= 500 ? "Gemini сейчас перегружен у Google — попробуйте через минуту" : "ИИ не ответил: " + (j?.error?.message || r.status));
   const txt = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
   let parsed: any; try { parsed = JSON.parse(txt.replace(/^```json|```$/g, "")); } catch { fail(424, "ИИ вернул непонятный ответ, попробуйте фото чётче"); }
   const qs = (parsed.questions || []).sort((x: any, y: any) => x.n - y.n).map((q: any) => String(q.topic || "").slice(0, 150));
