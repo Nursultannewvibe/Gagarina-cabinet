@@ -442,16 +442,23 @@ function lessonsTab(kids) {
 let qState = {id:null, upload:null};
 function qtestTab(kids) {
   const W = el('div'); const subs = mySubj(); const ids = new Set(kids.map(s => s.id));
-  const tests = S.qtests.filter(q => subs.includes(q.subj) && (q.grp ? q.grp === tState.group : Object.keys(q.marks).some(id => ids.has(+id))));
+  const kindOf = q => q.kind === 'week' ? 'week' : 'month';
+  const all = S.qtests.filter(q => subs.includes(q.subj) && (q.grp ? q.grp === tState.group : Object.keys(q.marks).some(id => ids.has(+id))));
+  qState.kind = qState.kind || (all.some(q => kindOf(q) === 'week') ? 'week' : 'month');
+  const tests = all.filter(q => kindOf(q) === qState.kind).sort((a, b) => String(b.date || b.month).localeCompare(String(a.date || a.month)) || b.id - a.id);
   if (!tests.some(q => q.id === qState.id)) qState.id = tests[0] && tests[0].id;
   const top = el('div',{class:'card'});
-  top.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Тесты по вопросам'), ...tests.map(q => el('button',{class:'btn ' + (q.id === qState.id && !qState.upload ? 'dark' : 'sec'), onclick: () => { qState.id = q.id; qState.upload = null; render(); }}, q.title)),
-    el('button',{class:'btn', style:'margin-left:auto', onclick: () => { qState.upload = {subj: subs[0], photos: [], step: 0}; render(); }}, '＋ Новый тест по фото')));
-  top.append(el('p',{class:'muted small', style:'margin:8px 0 0'},'Фото теста → ИИ находит вопросы и предлагает тему к каждому → вы отмечаете, кто на какой вопрос ответил неверно → видно, по каким темам группа отстаёт.'));
+  const seg = el('div',{class:'seg'}, ...[['week',`Недельные (${all.filter(q => kindOf(q) === 'week').length})`],['month',`Месячные (${all.filter(q => kindOf(q) === 'month').length})`]].map(([k, t]) => el('button',{class: qState.kind === k ? 'on' : '', onclick: () => { qState.kind = k; qState.upload = null; render(); }}, t)));
+  const newT = kind => { qState.kind = kind; qState.upload = {subj: subs[0], kind, date: today, photos: [], texts: [], step: 0}; render(); };
+  top.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Тесты по вопросам'), seg,
+    el('button',{class:'btn', style:'margin-left:auto', onclick: () => newT('week')}, '＋ Недельный тест'), el('button',{class:'btn sec', onclick: () => newT('month')}, '＋ Месячный тест')));
+  if (tests.length) top.append(el('div',{class:'hdr', style:'margin-top:8px'}, ...tests.slice(0, 12).map(q => el('button',{class:'btn sm ' + (q.id === qState.id && !qState.upload ? 'dark' : 'sec'), onclick: () => { qState.id = q.id; qState.upload = null; render(); }}, q.title)),
+    tests.length > 12 ? el('select',{class:'in', style:'width:auto;margin:0', onchange: e => { qState.id = +e.target.value; qState.upload = null; render(); }}, el('option',{value:''}, `Ещё ${tests.length - 12}…`), ...tests.slice(12).map(q => el('option',{value:q.id}, q.title))) : null));
+  top.append(el('p',{class:'muted small', style:'margin:8px 0 0'},'Загрузите тест (фото распечатки, PDF, Word или Excel) → ИИ находит вопросы и тему к каждому → вы отмечаете, кто на какой вопрос ответил неверно → видно, по каким темам группа отстаёт.'));
   W.append(top);
   if (qState.upload) { W.append(uploadFlow(subs)); return W; }
   const q = S.qtests.find(x => x.id === qState.id);
-  if (!q) { W.append(el('div',{class:'card muted'},'Для этой группы тестов по вопросам пока нет. Нажмите «Новый тест по фото».')); return W; }
+  if (!q) { W.append(el('div',{class:'card muted'}, qState.kind === 'week' ? 'Недельных тестов у этой группы пока нет. Нажмите «＋ Недельный тест».' : 'Месячных тестов у этой группы пока нет. Нажмите «＋ Месячный тест».')); return W; }
   const n = q.topics.length;
   const g = el('div',{class:'card'}); g.append(el('h3',null,'Отметьте ответы'), el('p',{class:'muted small'},'Быстро: впишите номера неверных вопросов через запятую — остальные станут верными. Или кликайте по клеткам: пусто → ✓ → ✗.'));
   const tb = el('table',{class:'qt'});
@@ -471,7 +478,9 @@ function qtestTab(kids) {
   }
   g.append(el('div',{class:'tw'}, tb));
   const si = SUBJ.findIndex(x => x[0] === q.subj), mx = SUBJ[si][2], per = Math.round(mx / n * 10) / 10;
-  g.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('span',{class:'muted small'}, `Месячный балл = верные ответы × ${per} (максимум ${mx}). Перенос заполнит «Месячный тест» за ${MON(q.month).toLowerCase()} — вносить второй раз не нужно.`),
+  const delBtn = (q.author_id === S.me.id || S.me.owner || can('staff_manage')) ? el('button',{class:'btn sec sm', onclick: async () => { if (confirm(`Удалить тест «${q.title}» вместе с отметками?`) && await api('qtest_del', {qid: q.id})) { qState.id = null; await reload('Тест удалён'); } }}, '🗑 Удалить тест') : null;
+  if (kindOf(q) === 'week') g.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('span',{class:'muted small'}, `Недельный тест${q.date ? ' от ' + fmtD(q.date) : ''}: в месячный балл не переносится, итоги по темам — ниже.`), el('span',{style:'margin-left:auto'}), delBtn));
+  else g.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('span',{class:'muted small'}, `Месячный балл = верные ответы × ${per} (максимум ${mx}). Перенос заполнит «Месячный тест» за ${MON(q.month).toLowerCase()} — вносить второй раз не нужно.`), delBtn,
     el('button',{class:'btn sec', style:'margin-left:auto', onclick: async () => {
       const done = kids.filter(s => /[01]/.test(q.marks[s.id] || '')); if (!done.length) return toast('Сначала отметьте ответы учеников');
       if (!DEMO && !confirm(`Записать месячный балл по предмету «${SNAME[q.subj]}» за ${MON(q.month).toLowerCase()} для ${done.length} учеников? Уже внесённые баллы перезапишутся.`)) return;
@@ -495,22 +504,24 @@ function shrink(file) {
     img.onerror = rej; img.src = url; });
 }
 function uploadFlow(subs) {
-  const U = qState.upload; const c = el('div',{class:'card'}); c.append(el('h2',null,'Новый тест по фото'));
+  const U = qState.upload; U.texts = U.texts || []; const wk = U.kind === 'week'; const c = el('div',{class:'card'}); c.append(el('h2',null, wk ? 'Новый недельный тест' : 'Новый месячный тест'));
   const ss = el('select',{class:'in', style:'width:auto', onchange: e => { U.subj = e.target.value; }}); subs.forEach(k => ss.append(el('option',{value:k, selected: k === U.subj ? '' : null}, SNAME[k])));
-  const ttl = inp({type:'text', value: U.title || `Айлық тест — ${MON(curMonth).toLowerCase()}`, style:'min-width:260px;width:auto'}); ttl.addEventListener('input', () => U.title = ttl.value);
-  c.append(el('div',{class:'hdr'}, ss, ttl, el('span',{class:'muted'}, `группа ${tState.group}`)));
-  const fi = el('input',{type:'file', accept:'image/*', multiple:''});
-  fi.addEventListener('change', async () => { U.photos = []; for (const f of [...fi.files].slice(0, 8)) { try { U.photos.push(await shrink(f)); } catch(e) { toast('Не удалось прочитать ' + f.name); } } render(); });
-  c.append(el('div',{class:'demo'}, '1. Сфотографируйте каждую страницу ЧИСТОГО теста — без имени и ответов ученика — и загрузите сюда (до 8 фото).'), fi);
+  const dt = inp({type:'date', value: U.date || today, max: today, style:'width:auto;margin:0'}); dt.addEventListener('change', () => { U.date = dt.value; if (!U.titleEdited) { U.title = ''; render(); } });
+  const ttl = inp({type:'text', value: U.title || (wk ? `Апталық тест — ${fmtD(U.date || today)}` : `Айлық тест — ${MON(curMonth).toLowerCase()}`), style:'min-width:260px;width:auto'}); ttl.addEventListener('input', () => { U.title = ttl.value; U.titleEdited = true; });
+  c.append(el('div',{class:'hdr'}, ss, wk ? dt : null, ttl, el('span',{class:'muted'}, `группа ${tState.group}`)));
+  const fi = el('input',{type:'file', accept:'image/*,.pdf,.docx,.xlsx,.csv,.txt', multiple:''});
+  fi.addEventListener('change', async () => { U.photos = []; U.texts = []; U.files = [];
+    for (const f of [...fi.files].slice(0, 8)) { try { const r = await readTestFile(f); if (r.img) U.photos.push(r.img); if (r.text) U.texts.push(r.text); U.files.push(f.name); } catch(e) { toast(String(e.message || e)); } } render(); });
+  c.append(el('div',{class:'demo'}, '1. Загрузите ЧИСТЫЙ тест — без имени и ответов ученика: фото распечатки (каждую страницу), PDF, Word (.docx) или Excel (.xlsx). До 8 файлов.'), fi);
   if (DEMO) c.append(' ', el('button',{class:'btn sec sm', onclick: () => { U.subj = 'math'; U.photos = [demoPhoto()]; render(); }}, '📎 Взять пример фото'));
-  if (U.photos.length) c.append(el('div',{class:'hdr', style:'margin:10px 0'}, U.photos.map(p => el('img',{src:p.src, style:'height:110px;border:1px solid var(--line);border-radius:8px'}))));
+  if (U.photos.length || U.texts.length) c.append(el('div',{class:'hdr', style:'margin:10px 0'}, U.photos.filter(p => p.src).map(p => el('img',{src:p.src, style:'height:110px;border:1px solid var(--line);border-radius:8px'})), (U.files || []).filter(n => !/\.(jpe?g|png|webp|heic|heif)$/i.test(n)).map(n => el('span',{class:'pill p-g'}, '📄 ' + n))));
   const manual = el('button',{class:'btn sec', onclick: () => { const n = +prompt('Сколько вопросов в тесте?', '20'); if (n >= 3 && n <= 80) { U.topics = Array(n).fill(''); U.step = 2; render(); } }}, 'Ввести темы вручную');
-  c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn dark', disabled: U.photos.length ? null : '', onclick: async () => {
+  c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn dark', disabled: U.photos.length || U.texts.length ? null : '', onclick: async () => {
     U.step = 1; render();
-    const r = await runJob('ocr', {images: U.photos.map(p => ({mime:p.mime, data:p.data})), known: topicsFor(U.subj), subjName: SNAME[U.subj]});
+    const r = await runJob('ocr', {images: U.photos.map(p => ({mime:p.mime, data:p.data})), text: U.texts.join('\n\n').slice(0, 30000), known: topicsFor(U.subj), subjName: SNAME[U.subj]});
     if (r) { U.topics = r.topics; U.step = 2; } else U.step = 0; render();
-  }}, '2. Распознать вопросы (ИИ)'), manual));
-  if (U.step === 1) c.append(el('p',{class:'muted'},'⏳ ИИ читает фото, находит вопросы и подбирает тему к каждому… (до минуты)'));
+  }}, '2. Распознать вопросы и темы (ИИ)'), manual));
+  if (U.step === 1) c.append(el('p',{class:'muted'},'⏳ ИИ читает тест, находит вопросы и подбирает тему к каждому… (до минуты)'));
   if (U.step === 2) {
     c.append(el('div',{class:'demo', style:'margin-top:12px'}, `3. Вопросов: ${U.topics.length}. Проверьте темы — если ИИ ошибся, исправьте. Одинаковые темы пишите одинаково — так считается итог по теме.`));
     const cnt = el('input',{type:'number', min:3, max:80, value:U.topics.length, class:'sc'}); cnt.addEventListener('change', () => { const n = Math.max(3, Math.min(80, +cnt.value || 20)); U.topics = Array.from({length:n}, (_,i) => U.topics[i] ?? U.topics[U.topics.length-1] ?? ''); render(); });
@@ -519,8 +530,9 @@ function uploadFlow(subs) {
     const grid = el('div',{class:'qgrid'}); U.topics.forEach((tp, i) => { const x = inp({type:'text', list:'qtl', value: tp, style:'flex:1;min-width:0;margin:0'}); x.addEventListener('change', () => U.topics[i] = x.value.trim()); grid.append(el('div',{class:'hdr'}, el('b',{style:'width:26px'}, i+1), x)); });
     c.append(dl, grid, el('div',{class:'hdr', style:'margin-top:12px'}, el('button',{class:'btn sec', onclick: () => { qState.upload = null; render(); }}, 'Отмена'), el('button',{class:'btn', style:'margin-left:auto', onclick: async () => {
       if (U.topics.some(t => !t)) return toast('Заполните тему у каждого вопроса');
-      const r = await api('qtest_create', {subj: U.subj, title: `${SNAME[U.subj]} — ${U.title || 'айлық тест'}`, month: curMonth, group: tState.group, topics: U.topics});
-      if (r) { qState = {id: r.id, upload:null}; await reload('Тест создан — теперь отметьте ответы учеников'); }
+      const title = `${SNAME[U.subj]} — ${U.title || (wk ? 'апталық тест ' + fmtD(U.date || today) : 'айлық тест')}`;
+      const r = await api('qtest_create', {subj: U.subj, title, kind: wk ? 'week' : 'month', date: wk ? (U.date || today) : null, month: curMonth, group: tState.group, topics: U.topics});
+      if (r) { qState = {id: r.id, upload:null, kind: wk ? 'week' : 'month'}; await reload('Тест создан — теперь отметьте ответы учеников'); }
     }}, '4. Сохранить тест')));
   }
   return c;
@@ -1077,7 +1089,7 @@ const DEMO_STEPS = [
   { t: 'Добро пожаловать!', d: 'Это короткое обучение на ДЕМО-данных — ничего реального вы не испортите. Пройдите все шаги по порядку: кнопка «Дальше» откроется, когда шаг будет выполнен. В конце вы сможете работать с настоящими учениками. Займёт 7–10 минут.', ok: () => true },
   { t: 'Добавьте ученика', d: 'Откройте вкладку «🗂 Ученики и группы», впишите любое имя (например, своё), группу «Демо-группа» и нажмите «＋ Добавить». В реальной работе учеников добавляет администратор.', hl: ['🗂 Ученики и группы', '＋ Добавить'], ok: () => !!demoNew() },
   { t: 'Внесите месячный балл', d: () => `Вкладка «📝 Журнал и тесты» → «📝 Месячный тест» → месяц «Декабрь». В строке «${demoNew().name}» впишите балл по АНГЛИЙСКОМУ (например, 150 из 200). Сохраняется само.`, hl: ['📝 Журнал и тесты', '📝 Месячный тест', 'Декабрь'], ok: () => demoNew().months['2026-12'][3] != null },
-  { t: 'Создайте тест по фото', d: 'Вкладка «📷 Тест по вопросам» → «＋ Новый тест по фото». Предмет — Математика. Нажмите «📎 Взять пример фото» (в работе вы фотографируете чистый лист теста телефоном), затем «2. Распознать вопросы (ИИ)». ИИ сам подберёт тему к каждому вопросу — проверьте и нажмите «4. Сохранить тест».', hl: ['📷 Тест по вопросам', '＋ Новый тест по фото', '📎 Взять пример фото', '2. Распознать вопросы (ИИ)', '4. Сохранить тест'], ok: () => DEMO.S.qtests.length > 0 },
+  { t: 'Создайте тест по фото', d: 'Вкладка «📷 Тест по вопросам» → «＋ Месячный тест» (недельный делается так же — кнопка «＋ Недельный тест»). Предмет — Математика. Нажмите «📎 Взять пример фото» (в работе вы фотографируете распечатку телефоном или загружаете PDF / Word / Excel), затем «2. Распознать вопросы и темы (ИИ)». ИИ сам подберёт тему к каждому вопросу — проверьте и нажмите «4. Сохранить тест».', hl: ['📷 Тест по вопросам', '＋ Месячный тест', '📎 Взять пример фото', '2. Распознать вопросы и темы (ИИ)', '4. Сохранить тест'], ok: () => DEMO.S.qtests.length > 0 },
   { t: 'Отметьте ошибки ученика', d: () => `Допустим, ${demoNew().name} ошибся в вопросах 1 и 4. Вопрос 1 — про скидку 15%, поэтому ИИ записал тему «${DEMO.S.qtests[0].topics[0]}». В строке ученика в поле «Ошибки» впишите «1, 4» и нажмите Enter или кликните мимо. Остальные вопросы станут верными. Так по каждой теме считается %.`, hl: [], ok: () => { const q = DEMO.S.qtests[0], m = q && q.marks[demoNew().id]; return !!m && m.includes('0'); } },
   { t: 'Перенесите баллы в месячный тест', d: 'Ниже таблицы нажмите «⇢ Перенести баллы в месячный тест». Балл по математике посчитается сам из верных ответов — вносить его второй раз не нужно.', hl: ['⇢ Перенести баллы в месячный тест'], ok: () => demoNew().months['2026-12'][0] != null },
   { t: 'Покажите результаты родителям', d: 'В блоке «Где группа отстаёт» видно темы, по которым нужен общий урок. Нажмите «Показать родителям» — родитель увидит разбор по темам в своём кабинете.', hl: ['Показать родителям'], ok: () => DEMO.S.qtests.some(q => q.published) },
@@ -1663,7 +1675,9 @@ function gridViewer() {
   W.lastChild.append(el('div',{class:'sleg'}, ...Object.entries(SUBJC).map(([k, c]) => el('span',{style:`background:${c}`}, SNAME[k]))));
   if (gState.view === 'file' && S.schedule) { W.append(scheduleCard(S.schedule, null)); return W; }
   if (gState.view === 'teachers') { W.append(...teacherGrid(blocks)); return W; }
-  blocks.filter(b => !gState.grp || b.id === gState.grp).forEach(b => W.append(el('div',{class:'card'}, blockHead(b), el('div',{class:'tw'}, gridTable(b, { hlDay: dowOf(today) })))));
+  blocks.filter(b => !gState.grp || b.id === gState.grp).forEach(b => { const n = b.grp ? kidsOfGrp(b.grp).length : 0, open = gState.kids === b.id;
+    const head = blockHead(b); head.append(el('button',{class:'btn sm ' + (open ? 'dark' : 'sec'), style:'margin-left:auto', onclick: () => { gState.kids = open ? null : b.id; gState.sel = new Set(); gState.q = ''; gState.src = null; render(); }}, `👥 Ученики (${n})`));
+    W.append(el('div',{class:'card'}, head, open ? blockKids(b) : null, el('div',{class:'tw'}, gridTable(b, { hlDay: dowOf(today) })))); });
   return W;
 }
 function parentGrid(group) {
@@ -1780,6 +1794,68 @@ function lessonMsgCard(l) {
         el('button',{class:'btn sec', onclick: async () => { try { await navigator.clipboard.writeText(full()); toast('Скопировано'); } catch (e) { toast('Не удалось скопировать'); } }}, '📋 Копировать')));
   }
   return c;
+}
+
+// --- файл теста: фото → сжатое изображение, PDF → как есть (ИИ читает), Word/Excel/текст → текст
+async function readTestFile(f) {
+  const n = f.name.toLowerCase();
+  if (/^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/.test(n)) return { img: await shrink(f) };
+  if (f.type === 'application/pdf' || n.endsWith('.pdf')) { if (f.size > 4 * 1024 * 1024) throw new Error(`${f.name}: PDF больше 4 МБ — сохраните меньше или сфотографируйте страницы`);
+    const b = new Uint8Array(await f.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768)); return { img: { mime: 'application/pdf', data: btoa(s) } }; }
+  if (n.endsWith('.docx')) return { text: await readDocxText(f) };
+  if (n.endsWith('.xlsx') || n.endsWith('.csv')) { const sh = await readSheetFile(f); return { text: sh.map(x => x.rows.map(r => r.filter(Boolean).join(' | ')).filter(Boolean).join('\n')).join('\n\n') }; }
+  if (n.endsWith('.txt')) return { text: await f.text() };
+  if (/\.(doc|xls)$/.test(n)) throw new Error(`${f.name}: старый формат — пересохраните как .docx / .xlsx или PDF`);
+  throw new Error(`${f.name}: нужен фото, PDF, Word (.docx) или Excel (.xlsx)`);
+}
+async function readDocxText(file) {
+  if (typeof DecompressionStream === 'undefined') throw new Error('Браузер устарел — откройте в Chrome или обновите Safari');
+  const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer); let eo = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 70000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eo = i; break; }
+  if (eo < 0) throw new Error('Файл не похож на Word (.docx)');
+  let p = dv.getUint32(eo + 16, true); const cnt = dv.getUint16(eo + 10, true), td = new TextDecoder(); let ent = null;
+  for (let k = 0; k < cnt; k++) { const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+    if (td.decode(buf.subarray(p + 46, p + 46 + nl)) === 'word/document.xml') ent = { m: dv.getUint16(p + 10, true), cs: dv.getUint32(p + 20, true), o: dv.getUint32(p + 42, true) }; p += 46 + nl + xl + cl; }
+  if (!ent) throw new Error('В файле Word не найден текст');
+  const s0 = ent.o + 30 + dv.getUint16(ent.o + 26, true) + dv.getUint16(ent.o + 28, true), d = buf.subarray(s0, s0 + ent.cs);
+  const xml = ent.m === 0 ? td.decode(d) : await new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  return xml.replace(/<w:tab\/>/g, '\t').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// ---------- ученики группы прямо в расписании: список + добавить по одному или всех сразу
+function blockKids(b) {
+  const box = el('div',{class:'bk'}); const ed = can('students_manage');
+  const shiftWord = gShift(b.shift) === 'am' ? 'утро' : gShift(b.shift) === 'pm' ? 'после обеда' : '';
+  const target = b.grp || gState.newName || [b.label, shiftWord].filter(Boolean).join(' · ');
+  const inG = b.grp ? kidsOfGrp(b.grp) : [];
+  if (b.grp) box.append(el('div',{class:'hdr'}, el('b',null, `В группе «${b.grp}»: ${inG.length}`)), inG.length ? el('div',{class:'chips'}, ...inG.map(s => el('span',{class:'chip'}, s.name))) : el('p',{class:'muted small'}, 'Пока никого.'));
+  else box.append(el('p',{class:'small'}, el('b',null, 'Эта строка расписания ещё не привязана к группе учеников.'), ' Выберите детей ниже — сайт создаст группу и привяжет расписание.'));
+  if (!ed) return box;
+  const gr = gGrade(b.label);
+  const srcs = groups().filter(g => g !== b.grp);
+  const src = gState.src != null ? gState.src : (srcs.find(g => gGrade(g) === gr && /распредел/.test(g)) || srcs.find(g => /распредел/.test(g)) || '');
+  const ss = el('select',{class:'in', style:'width:auto;margin:0', onchange: e => { gState.src = e.target.value; gState.sel = new Set(); render(); }}, el('option',{value:''}, 'Все ученики'), ...srcs.map(g => el('option',{value:g, selected: g === src ? '' : null}, `${g} (${kidsOfGrp(g).length})`)));
+  const q = inp({type:'search', value: gState.q || '', placeholder:'Поиск по имени', style:'width:180px;margin:0'}); q.addEventListener('input', () => { gState.q = q.value; clearTimeout(gState.qt); gState.qt = setTimeout(() => { render(); const x = document.querySelector('.bk input[type=search]'); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 250); });
+  const pool = (S.students || []).filter(s => !s.paused && s.group !== b.grp && (!src || s.group === src) && (!gState.q || normQ(s.name).includes(normQ(gState.q)))).sort((x, y) => x.name.localeCompare(y.name));
+  const sel = gState.sel || (gState.sel = new Set());
+  const allOn = pool.length && pool.every(s => sel.has(s.id));
+  const nm = b.grp ? null : inp({type:'text', value: target, style:'width:240px;margin:0'});
+  if (nm) nm.addEventListener('input', () => gState.newName = nm.value);
+  box.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('b',null, '＋ Добавить учеников из:'), ss, q,
+    el('label',{style:'display:flex;gap:6px;align-items:center'}, el('input',{type:'checkbox', checked: allOn ? '' : null, onchange: e => { pool.forEach(s => e.target.checked ? sel.add(s.id) : sel.delete(s.id)); render(); }}), `всех (${pool.length})`)));
+  const list = el('div',{class:'bk-list'});
+  pool.forEach(s => list.append(el('label',{class:'bk-i' + (sel.has(s.id) ? ' on' : '')}, el('input',{type:'checkbox', checked: sel.has(s.id) ? '' : null, onchange: e => { e.target.checked ? sel.add(s.id) : sel.delete(s.id); render(); }}), el('span',null, s.name), el('span',{class:'muted small'}, s.group))));
+  if (!pool.length) list.append(el('p',{class:'muted small'}, 'Никого не найдено.'));
+  box.append(list);
+  box.append(el('div',{class:'hdr', style:'margin-top:8px'}, nm ? el('span',{class:'small'}, 'Название группы:') : null, nm,
+    el('button',{class:'btn', style:'margin-left:auto', disabled: sel.size ? null : '', onclick: async () => {
+      const to = (b.grp || (nm && nm.value) || '').trim(); if (to.length < 2) return toast('Впишите название группы');
+      const exists = !b.grp && groups().includes(to) && !confirm(`Группа «${to}» уже есть. Добавить детей в неё и привязать расписание?`); if (exists) return;
+      const r = await api('students_move', { sids: [...sel], group: to }); if (!r) return;
+      if (!b.grp) { const blocks = JSON.parse(JSON.stringify(gridBlocks())); const x = blocks.find(y => y.id === b.id); if (x) x.grp = to; await api('grid_save', { name: (S.grid && S.grid.name) || '', blocks }); }
+      gState.sel = new Set(); gState.newName = ''; await reload(`Переведено в «${to}»: ${r.moved}`);
+    }}, sel.size ? `Перевести в «${b.grp || (nm ? nm.value : target)}» (${sel.size})` : 'Отметьте учеников')));
+  return box;
 }
 
 load();

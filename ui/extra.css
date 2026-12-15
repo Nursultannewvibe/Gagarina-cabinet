@@ -81,3 +81,6 @@ table.wk{table-layout:fixed;width:100%;min-width:620px;border-collapse:collapse}
 table.gedit td{padding:3px;min-width:0}.gcell{width:130px;min-height:44px;font:inherit;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:4px;resize:vertical}.gcell.bad{border-color:#D64545;background:#FFF5F5}.gcell.noteach{border-color:#E8A33D}
 .sticky-bar{position:sticky;top:0;z-index:20}
 @media(max-width:600px){.att{grid-template-columns:1fr}.ab{width:46px;height:40px}.gcell{width:110px}}
+.bk{border:1px dashed var(--line);border-radius:12px;padding:10px 12px;margin:6px 0 12px;background:#FBFBF8}.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.chip{background:#EEF1E6;border-radius:999px;padding:3px 10px;font-size:13px}
+.bk-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px;max-height:300px;overflow:auto;margin-top:8px}.bk-i{display:flex;gap:6px;align-items:center;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer;font-size:14px}.bk-i.on{background:#EEF8E3;border-color:#BFE38A}.bk-i .muted{margin-left:auto}
+body:has(.demopanel:not(.min)) .wrap{padding-bottom:420px}
