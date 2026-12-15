@@ -1571,6 +1571,7 @@ function todayTab() {
     date !== today ? el('button',{class:'btn sec sm', onclick: () => { dState.date = today; render(); }}, 'Сегодня') : null,
     el('div',{class:'seg', style:'margin-left:auto'}, el('button',{class: mineOnly ? 'on' : '', onclick: () => { dState.all = false; render(); }}, 'Мои уроки'), el('button',{class: mineOnly ? '' : 'on', onclick: () => { dState.all = true; render(); }}, 'Все уроки')));
   W.append(el('div',{class:'card'}, nav, el('p',{class:'muted small', style:'margin:8px 0 0'}, 'Отметьте, кто пришёл: ✓ был, ✗ нет. Нажмите «Открыть урок» — там тема, оценки 1–10, файлы ДЗ и комментарий за этот день.')));
+  if (!mineOnly && (S.me.owner || ADMIN_PERMS.some(can)) && all.length) W.append(markControl(all, date));
   if (!list.length) W.append(el('div',{class:'card muted'}, mineOnly && all.length ? `У вас в этот день уроков нет. Всего уроков в центре: ${all.length} — нажмите «Все уроки».` : 'В этот день уроков по расписанию нет.'));
   list.forEach(sl => W.append(slotCard(sl, date)));
   return W;
@@ -1881,6 +1882,26 @@ function claimPanel(sl, date) {
     delete claimState[key]; await reload(`Группа «${r.group}»: отмечено ${r.moved}` + (r.skipped ? `, ${r.skipped} уже в других группах` : ''));
   }}, st.sel.size ? (has ? `✓ Добавить в группу и отметить (${st.sel.size})` : `✓ Пришли (${st.sel.size}) — создать группу`) : 'Отметьте, кто пришёл')));
   return box;
+}
+
+// ---------- контроль для администратора: отмечают ли учителя уроки за день
+function markControl(all, date) {
+  const now = new Date(Date.now() + 5 * 3600e3), nowMin = date < today ? 9999 : date > today ? -1 : now.getUTCHours() * 60 + now.getUTCMinutes();
+  const endOf = t => { const m = String(t).match(/[–-]\s*(\d{1,2})[:.](\d{2})/); return m ? +m[1] * 60 + +m[2] : tStart(t) + 60; };
+  const T = {};
+  all.filter(sl => sl.subj).forEach(sl => { const name = sl.acc ? sl.acc.name : (sl.teacher || 'без учителя'); const x = T[name] = T[name] || { name, acc: sl.acc, total: 0, done: 0, due: 0, late: [] };
+    x.total++; const l = slotLessonOf(sl, date); const marked = l && (l.sids.length || (S.abs || []).some(a => a.lesson_id === l.id));
+    if (marked) x.done++; else if (endOf(sl.t) <= nowMin) { x.due++; x.late.push(`${sl.t} ${sl.b.grp || sl.b.label}`); } });
+  const rows = Object.values(T).sort((a, b) => b.due - a.due || a.name.localeCompare(b.name));
+  const tot = rows.reduce((a, x) => a + x.total, 0), dn = rows.reduce((a, x) => a + x.done, 0), du = rows.reduce((a, x) => a + x.due, 0);
+  const c = el('div',{class:'card'}); c.append(el('div',{class:'hdr'}, el('h3',{style:'margin:0'}, 'Отметка уроков'), el('span',{class:'pill ' + (du ? 'p-bad' : 'p-ok')}, `отмечено ${dn} из ${tot}`), du ? el('span',{class:'muted small'}, `прошли и не отмечены: ${du}`) : null));
+  const t = el('table'); t.append(el('tr',null, el('th',null,'Учитель'), el('th',{class:'n'},'Уроков'), el('th',{class:'n'},'Отмечено'), el('th',null,'Прошли без отметки'), el('th',null,'')));
+  rows.forEach(x => { const ph = x.acc && x.acc.phone ? String(x.acc.phone).replace(/\D/g, '') : '';
+    const msg = `Сәлеметсіз бе, ${x.name.split(' ')[0]}! Бүгінгі сабақтарды кабинетте белгілеп қойыңызшы: кім келді, кім келмеді. ${x.late.join(', ')}\n${location.origin + BASE}`;
+    t.append(el('tr',null, el('td',null, x.name, x.acc ? null : el('span',{class:'pill p-warn', style:'margin-left:6px'}, 'нет в кабинете')), el('td',{class:'n'}, x.total), el('td',{class:'n'}, el('span',{class:'pill ' + (x.done === x.total ? 'p-ok' : x.done ? 'p-warn' : 'p-g')}, `${x.done}/${x.total}`)),
+      el('td',{class:'small'}, x.late.join(', ') || '—'),
+      el('td',null, x.due && ph ? el('button',{class:'btn sec sm', onclick: () => window.open(`https://wa.me/${ph}?text=${encodeURIComponent(msg)}`, '_blank')}, '📲 Напомнить') : null))); });
+  c.append(el('div',{class:'tw'}, t)); return c;
 }
 
 load();
