@@ -680,7 +680,7 @@ function staffTab() {
   }
   const t = el('table'); t.append(el('tr',null, el('th',null,'Имя'), el('th',null,'Роль'), el('th',null,'Предметы'), el('th',null,'Номер'), el('th',null,'Обучение'), el('th',null,'Последний вход'), el('th',null,'')));
   (S.staff || []).forEach(p => { const role = roles.find(r => r.id === p.role_id); const allS = p.owner || (role && role.perms.includes('all_subjects'));
-    t.append(el('tr',null, el('td',null,p.name), el('td',null, p.owner ? el('span',{class:'pill p-lime'},'Главный администратор') : (p.role_name || el('span',{class:'pill p-bad'},'без роли'))), el('td',{class:'small'}, allS ? 'все' : (p.subj.map(k => SNAME[k]).join(', ') || el('span',{class:'pill p-bad'},'не назначены'))), el('td',{style:'white-space:nowrap'}, p.phone || '—'), el('td',{style:'white-space:nowrap'}, p.owner ? '—' : p.onboarded ? [el('span',{class:'pill p-ok'},'пройдено'), ' ', p.id === S.me.id ? null : el('button',{class:'btn sec sm', title:'Заставить пройти обучение заново', onclick: async () => { if (confirm(`${p.name} пройдёт обучение заново при следующем входе. Продолжить?`) && await api('onboard_reset', {id: p.id})) await reload('Обучение будет показано при входе'); }}, '↻')] : el('span',{class:'pill p-warn'},'не пройдено')), el('td',{class:'small'}, p.last_login ? fmtD(p.last_login) : '—'),
+    t.append(el('tr',null, el('td',null,p.name), el('td',null, p.owner ? el('span',{class:'pill p-lime'},'Главный администратор') : (p.role_name || el('span',{class:'pill p-bad'},'без роли'))), el('td',{class:'small'}, allS ? 'все' : (p.subj.map(k => SNAME[k]).join(', ') || el('span',{class:'pill p-bad'},'не назначены'))), el('td',{style:'white-space:nowrap'}, p.phone || '—'), el('td',{style:'white-space:nowrap'}, p.owner ? '—' : p.onboarded ? [el('span',{class:'pill p-ok'},'пройдено'), ' ', p.id === S.me.id ? null : el('button',{class:'btn sec sm', title:'Заставить пройти обучение заново', onclick: async () => { if (confirm(`${p.name} пройдёт обучение заново при следующем входе. Продолжить?`) && await api('onboard_reset', {id: p.id})) await reload('Обучение будет показано при входе'); }}, '↻')] : el('span',{class:'pill p-warn', title: p.onb_at ? 'последний шаг ' + fmtD(String(p.onb_at).slice(0,10)) : ''}, p.onb_step ? `обучение: шаг ${p.onb_step + 1} из ${DEMO_STEPS.length}` : p.last_login ? 'начал, не продвинулся' : 'не заходил')), el('td',{class:'small'}, p.last_login ? fmtD(p.last_login) : '—'),
     el('td',{style:'white-space:nowrap'}, p.id === S.me.id ? el('button',{class:'btn sec sm', onclick: () => { sf = {id:p.id, owner:p.owner, role_id:p.role_id, name:p.name, phone:p.phone, subj:[...p.subj]}; render(); scrollTo({top:0}); }}, 'Изменить') : p.owner ? null : [el('button',{class:'btn sec sm', onclick: () => { sf = {id:p.id, role_id:p.role_id, name:p.name, phone:p.phone, subj:[...p.subj]}; render(); scrollTo({top:0}); }}, 'Изменить'), ' ',
       el('button',{class:'btn sec sm', onclick: async () => { if (!confirm(`Выдать ${p.name} новый временный пароль?`)) return; const r = await api('account_reset', {id: p.id}); if (r) { await load(); showCreds(p.name, r.phone, r.pass, null); } }}, 'Сбросить пароль'), ' ',
       el('button',{class:'btn sec sm', onclick: async () => { if (confirm(`Удалить сотрудника ${p.name}?`) && await api('account_del', {id: p.id})) await reload('Удалено'); }}, '×')]))); });
@@ -1111,10 +1111,11 @@ function demoPanel() {
       if (!st.ok()) return;
       if (st.last) {
         const r = await realApi('onboard_done', {}); if (!r) return;
-        DEMO = null; aState = { tab: 'cards' }; tState.tab = 'cards'; cState = { view: 'list', sid: null, subj: null, open: null, q: '', grp: '' }; qState = { id: null, upload: null };
+        DEMO = null; aState = { tab: 'today' }; tState.tab = 'today'; cState = { view: 'list', sid: null, subj: null, open: null, q: '', grp: '' }; qState = { id: null, upload: null };
         toast('Обучение пройдено. Удачной работы!'); await load(); scrollTo({ top: 0 }); return;
       }
       DEMO.step++; DEMO.min = false; render();
+      fetch(BASE + '/api', {method:'POST', credentials:'same-origin', headers:{'content-type':'application/json','x-zk':'1'}, body: JSON.stringify({action:'onboard_step', step: DEMO.step})}).catch(() => {});
     } }, st.last ? 'Начать работу' : DEMO.step === 0 ? 'Начать' : 'Дальше →')));
   return p;
 }
@@ -1583,9 +1584,8 @@ function slotCard(sl, date) {
       el('div',{class:'muted small'}, (sl.acc ? sl.acc.name : sl.teacher || 'учитель не указан') + (sl.b.grp && normQ(sl.b.label) !== normQ(sl.b.grp) ? ` · по расписанию: ${sl.b.label}` : ''))),
     kids.length ? el('div',{class:'slot-cnt'}, el('span',{class:'pill p-ok'}, `✓ ${np}`), el('span',{class:'pill p-bad'}, `✗ ${na}`), nq ? el('span',{class:'pill p-g'}, `не отмечено ${nq}`) : null) : null));
   if (l && l.topic) c.append(el('p',{class:'small', style:'margin:6px 0 0'}, el('b',null,'Тема: '), l.topic));
-  if (!sl.b.grp) { c.append(el('p',{class:'muted small'}, `Группа «${sl.b.label}» не привязана к ученикам. Администратор привязывает её: «🗓 Расписание» → «✎ Редактировать».`)); return c; }
   if (!sl.subj) { c.append(el('p',{class:'muted small'}, `«${sl.subjText}» — не из списка предметов кабинета, отметка не ведётся.`)); return c; }
-  if (!kids.length) { c.append(el('p',{class:'muted small'}, `В группе «${sl.b.grp}» нет учеников.`)); return c; }
+  if (!sl.b.grp || !kids.length) { c.append(claimPanel(sl, date)); return c; }
   const ok = canMark(sl.subj), future = date > today;
   if (future) c.append(el('p',{class:'muted small'}, 'Урок ещё не прошёл — отметка откроется в день урока.'));
   const lst = el('div',{class:'att'});
@@ -1594,8 +1594,11 @@ function slotCard(sl, date) {
       el('button',{class:'ab p' + (v === 'p' ? ' on' : ''), disabled: !ok || future ? '' : null, title:'Был', onclick: () => markAtt(sl, date, [s.id], v === 'p' ? null : 'p')}, '✓'),
       el('button',{class:'ab a' + (v === 'a' ? ' on' : ''), disabled: !ok || future ? '' : null, title:'Не был', onclick: () => markAtt(sl, date, [s.id], v === 'a' ? null : 'a')}, '✗'))); });
   c.append(lst);
+  const ck = sl.b.id + '|' + date + '|' + sl.t;
+  if (ok && !future && claimState[ck] && claimState[ck].open) c.append(claimPanel(sl, date));
   if (ok && !future) c.append(el('div',{class:'hdr', style:'margin-top:10px'},
     nq ? el('button',{class:'btn sec sm', onclick: () => markAtt(sl, date, kids.filter((s, i) => !st[i]).map(s => s.id), 'p')}, `✓ Остальные пришли (${nq})`) : null,
+    el('button',{class:'btn sec sm', title:'Ребёнок пришёл, но его нет в списке группы', onclick: () => { claimState[ck] = claimState[ck] || { sel: new Set(), q: '', all: false }; claimState[ck].open = !claimState[ck].open; render(); }}, '＋ Новый ребёнок'),
     el('button',{class:'btn sm', style:'margin-left:auto', onclick: () => openSlotLesson(sl, date)}, 'Открыть урок → тема, оценки, комментарий')));
   else if (l) c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { dState.open = l.id; render(); scrollTo({top:0}); }}, 'Открыть урок')));
   return c;
@@ -1855,6 +1858,28 @@ function blockKids(b) {
       if (!b.grp) { const blocks = JSON.parse(JSON.stringify(gridBlocks())); const x = blocks.find(y => y.id === b.id); if (x) x.grp = to; await api('grid_save', { name: (S.grid && S.grid.name) || '', blocks }); }
       gState.sel = new Set(); gState.newName = ''; await reload(`Переведено в «${to}»: ${r.moved}`);
     }}, sel.size ? `Перевести в «${b.grp || (nm ? nm.value : target)}» (${sel.size})` : 'Отметьте учеников')));
+  return box;
+}
+
+// ---------- учитель собирает группу сам: отмечает пришедших из нераспределённых детей своего класса
+let claimState = {};
+function claimPanel(sl, date) {
+  const box = el('div',{class:'bk'}); const key = sl.b.id + '|' + date + '|' + sl.t; const st = claimState[key] = claimState[key] || { sel: new Set(), q: '', all: false };
+  if (!canMark(sl.subj)) { box.append(el('p',{class:'muted small', style:'margin:0'}, `В группе пока нет учеников. Отметить может учитель предмета «${SNAME[sl.subj]}» или администратор.`)); return box; }
+  if (date > today) { box.append(el('p',{class:'muted small', style:'margin:0'}, 'В группе пока нет учеников. Собрать группу можно в день урока.')); return box; }
+  const gr = gGrade(sl.b.label), free = g => /распредел/i.test(g) || g === 'Без группы';
+  const pool = (S.students || []).filter(s => !s.paused && free(s.group) && (st.all || !gr || gGrade(s.group) === gr) && (!st.q || normQ(s.name).includes(normQ(st.q)))).sort((a, b) => a.name.localeCompare(b.name));
+  const has = sl.b.grp && kidsOfGrp(sl.b.grp).length;
+  box.append(el('p',{class:'small', style:'margin:0 0 6px'}, has ? [el('b',null,'Новый ребёнок на уроке. '), 'Отметьте его — он добавится в группу и получит отметку «был».'] : [el('b',null,'В группе пока нет учеников. '), 'Отметьте, кто пришёл на урок — сайт сам создаст группу и запомнит детей. В следующий раз они будут здесь списком.']));
+  const q = inp({type:'search', value: st.q, placeholder:'Поиск по имени', style:'width:180px;margin:0'}); q.addEventListener('input', () => { st.q = q.value; clearTimeout(st.t); st.t = setTimeout(() => { render(); const x = document.querySelector(`.bk input[data-k="${key}"]`); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 250); }); q.dataset.k = key;
+  box.append(el('div',{class:'hdr'}, q, gr ? el('label',{class:'small', style:'display:flex;gap:6px;align-items:center'}, el('input',{type:'checkbox', checked: st.all ? '' : null, onchange: e => { st.all = e.target.checked; render(); }}), 'показать все классы') : null));
+  const list = el('div',{class:'bk-list'});
+  pool.forEach(s => list.append(el('label',{class:'bk-i' + (st.sel.has(s.id) ? ' on' : '')}, el('input',{type:'checkbox', checked: st.sel.has(s.id) ? '' : null, onchange: e => { e.target.checked ? st.sel.add(s.id) : st.sel.delete(s.id); render(); }}), el('span',null, s.name), el('span',{class:'muted small'}, s.group.replace(' · распределить','')))));
+  if (!pool.length) list.append(el('p',{class:'muted small'}, 'Свободных детей этого класса нет. Если ребёнка нет в списке — его добавляет администратор.'));
+  box.append(list, el('div',{class:'hdr', style:'margin-top:8px'}, el('button',{class:'btn', style:'margin-left:auto', disabled: st.sel.size ? null : '', onclick: async () => {
+    const r = await api('slot_claim', { block: sl.b.id, date, subj: sl.subj, time: sl.t, sids: [...st.sel] }); if (!r) return;
+    delete claimState[key]; await reload(`Группа «${r.group}»: отмечено ${r.moved}` + (r.skipped ? `, ${r.skipped} уже в других группах` : ''));
+  }}, st.sel.size ? (has ? `✓ Добавить в группу и отметить (${st.sel.size})` : `✓ Пришли (${st.sel.size}) — создать группу`) : 'Отметьте, кто пришёл')));
   return box;
 }
 
