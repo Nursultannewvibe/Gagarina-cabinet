@@ -311,18 +311,26 @@ function teacherView(embedded) {
   const gs = groups(); if (!tState.group || !gs.includes(tState.group)) tState.group = gs[0];
   if (!embedded) w.append(el('h1',null, S.me.name), el('p',{class:'muted'}, can('all_subjects') ? 'Все предметы' : 'Ваши предметы: ' + (S.me.subj.map(k => SNAME[k]).join(', ') || 'не назначены — обратитесь к администратору')));
   if (!gs.length) { w.append(el('div',{class:'card muted'},'Учеников пока нет. Администратор добавляет их во вкладке «Ученики».')); return w; }
-  const tabs = el('div',{class:'tabs'});
-  const TT = [...(embedded ? [] : [...(DEMO ? [] : [['today','✅ Уроки сегодня','lessons_write']]), ['cards','🧑‍🎓 Карточки учеников','students_view'], ['sched','🗓 Расписание',null]]), ['test','📝 Месячный тест','scores_edit'],['qtest','📷 Тест по вопросам','qtests_write'],['lessons','📚 Пройденные темы','lessons_write'],['comments','💬 Комментарии','comments_write'],['group','📊 Моя группа',null]].filter(x => !x[2] || can(x[2]));
-  if (!TT.some(x => x[0] === tState.tab)) tState.tab = TT[0][0];
-  TT.forEach(([k, l]) => tabs.append(el('button',{class: tState.tab === k ? 'on' : '', onclick: () => { if (k === 'cards') cState.view = 'list'; tState.tab = k; render(); }}, l)));
+  // Экран учителя: 4 простые вкладки, внутри — подразделы (функции те же, просто сгруппированы)
+  const ALL = [...(embedded ? [] : [...(DEMO ? [] : [['today','✅ Уроки сегодня','lessons_write']]), ['cards','🧑‍🎓 Карточки учеников','students_view'], ['sched','🗓 Расписание',null]]), ['qtest','📷 Тест по вопросам','qtests_write'], ['test','🧮 Баллы за месяц','scores_edit'], ['group','📊 Сводка группы',null], ['comments','💬 Комментарии','comments_write'], ['lessons','📚 Пройденные темы','lessons_write']].filter(x => !x[2] || can(x[2]));
+  if (!ALL.some(x => x[0] === tState.tab)) tState.tab = ALL[0][0];
+  const top = TEACHER_TOP.filter(([k]) => ALL.some(x => TAB_PARENT[x[0]] === k));
+  const cur = TAB_PARENT[tState.tab]; tState.last = tState.last || {};
+  const tabs = el('div',{class:'tabs t4'});
+  top.forEach(([k, l]) => tabs.append(el('button',{class: cur === k ? 'on' : '', onclick: () => { const subs = ALL.filter(x => TAB_PARENT[x[0]] === k); const nx = subs.find(x => x[0] === tState.last[k]) || subs[0]; if (nx[0] === 'cards') cState.view = 'list'; tState.tab = nx[0]; render(); }}, l)));
+  w.append(tabs);
+  const subs = ALL.filter(x => TAB_PARENT[x[0]] === cur); tState.last[cur] = tState.tab;
+  if (subs.length > 1) w.append(el('div',{class:'seg', style:'margin:-4px 0 12px'}, ...subs.map(([k, l]) => el('button',{class: tState.tab === k ? 'on' : '', onclick: () => { if (k === 'cards') cState.view = 'list'; tState.tab = k; render(); }}, l))));
+  if (tState.tab === 'today') { w.append(todayTab()); return w; } if (tState.tab === 'cards') { w.append(studentCards()); return w; } if (tState.tab === 'sched') { w.append(scheduleTab()); return w; }
   const gsel = el('select',{class:'in', style:'width:auto', onchange: e => { tState.group = e.target.value; tState.sid = null; render(); }}); gs.forEach(g => gsel.append(el('option',{value:g, selected: g === tState.group ? '' : null}, g)));
-  w.append(tabs); if (tState.tab === 'today') { w.append(todayTab()); return w; } if (tState.tab === 'cards') { w.append(studentCards()); return w; } if (tState.tab === 'sched') { w.append(scheduleTab()); return w; }
   w.append(el('div',{style:'margin-bottom:12px'}, el('span',{class:'muted'},'Группа: '), gsel));
   const kids = (S.students || []).filter(s => s.group === tState.group);
-  ({test: testEntry, qtest: qtestTab, lessons: lessonsTab, comments: commentDesk, group: groupStats})[tState.tab](kids).forEach ? null : null;
   const view = ({test: testEntry, qtest: qtestTab, lessons: lessonsTab, comments: commentDesk, group: groupStats})[tState.tab](kids);
   w.append(view); return w;
 }
+const TEACHER_TOP = [['today','✅ Уроки'], ['tests','📝 Тесты'], ['kids','👥 Ученики'], ['more','⋯ Ещё']];
+const TAB_PARENT = { today:'today', qtest:'tests', test:'tests', cards:'kids', group:'kids', comments:'kids', lessons:'more', sched:'more' };
+const SUB_TOP_LABEL = { '📷 Тест по вопросам':'📝 Тесты', '🧮 Баллы за месяц':'📝 Тесты', '📊 Сводка группы':'👥 Ученики', '💬 Комментарии':'👥 Ученики', '📚 Пройденные темы':'⋯ Ещё', '🗓 Расписание':'⋯ Ещё' };
 
 function testEntry(kids) {
   const c = el('div',{class:'card'});
@@ -330,7 +338,7 @@ function testEntry(kids) {
   if (!tState.month || !ms.includes(tState.month)) tState.month = ms.includes(curMonth) ? curMonth : ms[ms.length-1];
   const mseg = el('div',{class:'seg'}); ms.slice(-4).forEach(m => mseg.append(el('button',{class: m === tState.month ? 'on' : '', onclick: () => { tState.month = m; render(); }}, MON(m))));
   const m = tState.month, locked = isPub(m) && !can('scores_edit_published');
-  c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Месячный тест'), mseg, isPub(m) ? el('span',{class:'pill p-ok'}, locked ? 'опубликован — изменения через администратора' : 'опубликован') : el('span',{class:'pill p-warn'},'черновик — родители пока не видят')));
+  c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Баллы за месяц'), mseg, isPub(m) ? el('span',{class:'pill p-ok'}, locked ? 'опубликован — изменения через администратора' : 'опубликован') : el('span',{class:'pill p-warn'},'черновик — родители пока не видят')));
   const idx = mySubj().map(k => SUBJ.findIndex(x => x[0] === k));
   const tb = el('table'); tb.append(el('tr',null, el('th',null,'Ученик'), ...idx.map(i => el('th',{class:'n'}, `${SUBJ[i][1]} (${SUBJ[i][2]})`))));
   const prog = el('div',{class:'muted', style:'margin:8px 0'});
@@ -1088,12 +1096,12 @@ function demoApi(action, a) {
 const DEMO_STEPS = [
   { t: 'Добро пожаловать!', d: 'Это короткое обучение на ДЕМО-данных — ничего реального вы не испортите. Пройдите все шаги по порядку: кнопка «Дальше» откроется, когда шаг будет выполнен. В конце вы сможете работать с настоящими учениками. Займёт 7–10 минут.', ok: () => true },
   { t: 'Добавьте ученика', d: 'Откройте вкладку «🗂 Ученики и группы», впишите любое имя (например, своё), группу «Демо-группа» и нажмите «＋ Добавить». В реальной работе учеников добавляет администратор.', hl: ['🗂 Ученики и группы', '＋ Добавить'], ok: () => !!demoNew() },
-  { t: 'Внесите месячный балл', d: () => `Вкладка «📝 Журнал и тесты» → «📝 Месячный тест» → месяц «Декабрь». В строке «${demoNew().name}» впишите балл по АНГЛИЙСКОМУ (например, 150 из 200). Сохраняется само.`, hl: ['📝 Журнал и тесты', '📝 Месячный тест', 'Декабрь'], ok: () => demoNew().months['2026-12'][3] != null },
-  { t: 'Создайте тест по фото', d: 'Вкладка «📷 Тест по вопросам» → «＋ Месячный тест» (недельный делается так же — кнопка «＋ Недельный тест»). Предмет — Математика. Нажмите «📎 Взять пример фото» (в работе вы фотографируете распечатку телефоном или загружаете PDF / Word / Excel), затем «2. Распознать вопросы и темы (ИИ)». ИИ сам подберёт тему к каждому вопросу — проверьте и нажмите «4. Сохранить тест».', hl: ['📷 Тест по вопросам', '＋ Месячный тест', '📎 Взять пример фото', '2. Распознать вопросы и темы (ИИ)', '4. Сохранить тест'], ok: () => DEMO.S.qtests.length > 0 },
+  { t: 'Внесите месячный балл', d: () => `Вкладка «📝 Журнал и тесты» → «📝 Тесты» → «🧮 Баллы за месяц» → месяц «Декабрь». В строке «${demoNew().name}» впишите балл по АНГЛИЙСКОМУ (например, 150 из 200). Сохраняется само.`, hl: ['📝 Журнал и тесты', '🧮 Баллы за месяц', 'Декабрь'], ok: () => demoNew().months['2026-12'][3] != null },
+  { t: 'Создайте тест по фото', d: '«📝 Тесты» → «📷 Тест по вопросам» → «＋ Месячный тест» (недельный делается так же — кнопка «＋ Недельный тест»). Предмет — Математика. Нажмите «📎 Взять пример фото» (в работе вы фотографируете распечатку телефоном или загружаете PDF / Word / Excel), затем «2. Распознать вопросы и темы (ИИ)». ИИ сам подберёт тему к каждому вопросу — проверьте и нажмите «4. Сохранить тест».', hl: ['📷 Тест по вопросам', '＋ Месячный тест', '📎 Взять пример фото', '2. Распознать вопросы и темы (ИИ)', '4. Сохранить тест'], ok: () => DEMO.S.qtests.length > 0 },
   { t: 'Отметьте ошибки ученика', d: () => `Допустим, ${demoNew().name} ошибся в вопросах 1 и 4. Вопрос 1 — про скидку 15%, поэтому ИИ записал тему «${DEMO.S.qtests[0].topics[0]}». В строке ученика в поле «Ошибки» впишите «1, 4» и нажмите Enter или кликните мимо. Остальные вопросы станут верными. Так по каждой теме считается %.`, hl: [], ok: () => { const q = DEMO.S.qtests[0], m = q && q.marks[demoNew().id]; return !!m && m.includes('0'); } },
   { t: 'Перенесите баллы в месячный тест', d: 'Ниже таблицы нажмите «⇢ Перенести баллы в месячный тест». Балл по математике посчитается сам из верных ответов — вносить его второй раз не нужно.', hl: ['⇢ Перенести баллы в месячный тест'], ok: () => demoNew().months['2026-12'][0] != null },
   { t: 'Покажите результаты родителям', d: 'В блоке «Где группа отстаёт» видно темы, по которым нужен общий урок. Нажмите «Показать родителям» — родитель увидит разбор по темам в своём кабинете.', hl: ['Показать родителям'], ok: () => DEMO.S.qtests.some(q => q.published) },
-  { t: 'Отметьте пройденную тему', d: 'Вкладка «📚 Пройденные темы». Предмет — Математика, тема — например «Пайыз, концентрация». Галочка — ребёнок был на уроке; снимите галочку у отсутствующего. Сохраните.', hl: ['📚 Пройденные темы'], ok: () => DEMO.S.lessons.length > 0 },
+  { t: 'Отметьте пройденную тему', d: '«⋯ Ещё» → «📚 Пройденные темы». Предмет — Математика, тема — например «Пайыз, концентрация». Галочка — ребёнок был на уроке; снимите галочку у отсутствующего. Сохраните.', hl: ['📚 Пройденные темы'], ok: () => DEMO.S.lessons.length > 0 },
   { t: 'Откройте карточку ученика', d: () => `Вкладка «🧑‍🎓 Карточки учеников» → «${demoNew().name}» → «📚 Предметы и темы» → «Математика» → нажмите на тему, чтобы раскрыть подсказку. Здесь видно зону ученика, темы и средний % группы.`, hl: ['🧑‍🎓 Карточки учеников', '📚 Предметы и темы →'], ok: () => cState.view === 'subj' && cState.subj === 'math' && !!cState.open },
   { t: 'Разбор ИИ и сообщение родителю', d: 'Ниже на этой же странице: «🤖 Сделать разбор». Прочитайте, поправьте текст для родителя и нажмите «Отправить родителю». Родителю ничего не уходит без вашего нажатия.', hl: ['🤖 Сделать разбор', 'Отправить родителю'], ok: () => DEMO.S.comments.some(c => c.student_id === demoNew().id && c.vis === 'parent') },
   { t: 'Готово! 🎉', d: 'Вы прошли весь путь: ученик → месячный балл → тест по фото → ошибки по вопросам → темы → карточка → разбор ИИ → сообщение родителю. Нажмите «Начать работу» — откроются ваши настоящие группы.', ok: () => true, last: true },
@@ -1124,7 +1132,7 @@ function demoHighlight() {
   document.querySelectorAll('.hlx').forEach(e => e.classList.remove('hlx'));
   if (!DEMO) return; const st = DEMO_STEPS[DEMO.step]; if (!st.hl || st.ok()) return;
   const bs = [...document.querySelectorAll('button')];
-  for (const label of st.hl) { const b = bs.find(x => x.textContent.trim().startsWith(label) && !x.closest('.demopanel')); if (b && !b.classList.contains('on')) { b.classList.add('hlx'); break; } }
+  for (const label of st.hl) { let b = bs.find(x => x.textContent.trim().startsWith(label) && !x.closest('.demopanel')); if (!b && SUB_TOP_LABEL[label]) b = bs.find(x => x.textContent.trim() === SUB_TOP_LABEL[label] && !x.closest('.demopanel')); if (b && !b.classList.contains('on')) { b.classList.add('hlx'); break; } }
 }
 
 
