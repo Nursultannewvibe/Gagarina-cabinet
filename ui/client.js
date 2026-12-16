@@ -312,7 +312,7 @@ function teacherView(embedded) {
   if (!embedded) w.append(el('h1',null, S.me.name), el('p',{class:'muted'}, can('all_subjects') ? 'Все предметы' : 'Ваши предметы: ' + (S.me.subj.map(k => SNAME[k]).join(', ') || 'не назначены — обратитесь к администратору')));
   if (!gs.length) { w.append(el('div',{class:'card muted'},'Учеников пока нет. Администратор добавляет их во вкладке «Ученики».')); return w; }
   // Экран учителя: 4 простые вкладки, внутри — подразделы (функции те же, просто сгруппированы)
-  const ALL = [...(embedded ? [] : [...(DEMO ? [] : [['today','✅ Уроки сегодня','lessons_write']]), ['cards','🧑‍🎓 Карточки учеников','students_view'], ['sched','🗓 Расписание',null]]), ['qtest','📷 Тест по вопросам','qtests_write'], ['test','🧮 Баллы за месяц','scores_edit'], ['group','📊 Сводка группы',null], ['comments','💬 Комментарии','comments_write'], ['lessons','📚 Пройденные темы','lessons_write']].filter(x => !x[2] || can(x[2]));
+  const ALL = [...(embedded ? [] : [...(DEMO ? [] : [['today','🗓 Моё расписание','lessons_write']]), ['cards','🧑‍🎓 Карточки учеников','students_view'], ['sched','🏫 Расписание центра',null]]), ['qtest','📷 Тест по вопросам','qtests_write'], ['test','🧮 Баллы за месяц','scores_edit'], ['group','📊 Сводка группы',null], ['comments','💬 Комментарии','comments_write'], ['lessons','📚 Пройденные темы','lessons_write']].filter(x => !x[2] || can(x[2]));
   if (!ALL.some(x => x[0] === tState.tab)) tState.tab = ALL[0][0];
   const top = TEACHER_TOP.filter(([k]) => ALL.some(x => TAB_PARENT[x[0]] === k));
   const cur = TAB_PARENT[tState.tab]; tState.last = tState.last || {};
@@ -328,9 +328,9 @@ function teacherView(embedded) {
   const view = ({test: testEntry, qtest: qtestTab, lessons: lessonsTab, comments: commentDesk, group: groupStats})[tState.tab](kids);
   w.append(view); return w;
 }
-const TEACHER_TOP = [['today','✅ Уроки'], ['tests','📝 Тесты'], ['kids','👥 Ученики'], ['more','⋯ Ещё']];
+const TEACHER_TOP = [['today','🗓 Расписание'], ['tests','📝 Тесты'], ['kids','👥 Ученики'], ['more','⋯ Ещё']];
 const TAB_PARENT = { today:'today', qtest:'tests', test:'tests', cards:'kids', group:'kids', comments:'kids', lessons:'more', sched:'more' };
-const SUB_TOP_LABEL = { '📷 Тест по вопросам':'📝 Тесты', '🧮 Баллы за месяц':'📝 Тесты', '📊 Сводка группы':'👥 Ученики', '💬 Комментарии':'👥 Ученики', '📚 Пройденные темы':'⋯ Ещё', '🗓 Расписание':'⋯ Ещё' };
+const SUB_TOP_LABEL = { '📷 Тест по вопросам':'📝 Тесты', '🧮 Баллы за месяц':'📝 Тесты', '📊 Сводка группы':'👥 Ученики', '💬 Комментарии':'👥 Ученики', '📚 Пройденные темы':'⋯ Ещё', '🏫 Расписание центра':'⋯ Ещё' };
 
 function testEntry(kids) {
   const c = el('div',{class:'card'});
@@ -560,7 +560,7 @@ function adminView() {
   [['Учеников', St.length, `${groups().length} групп`], [`Заполнено · ${m ? MON(m).toLowerCase() : ''}`, St.length && m ? Math.round(fillN/(St.length*6)*100) + '%' : '—', `${fillN} из ${St.length*6} оценок`], ['Родители в системе', (S.parents||[]).length, `заходили: ${(S.parents||[]).filter(p=>p.last_login).length} · детей без родителя: ${noParent.length}`], ['Комментарии за месяц', S.comments.filter(c => c.date >= mStart).length, `без комментария: ${St.filter(s => !S.comments.some(c => c.student_id === s.id && c.date >= mStart)).length} детей`], ['В зоне риска', risk.length, 'упали на 100+ или ниже 600']].forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
   if (can('reports_view')) w.append(k);
   const tabs = el('div',{class:'tabs'});
-  const T = [['today','✅ Уроки сегодня', !DEMO && (can('lessons_write') || can('reports_view'))],['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['sched','🗓 Расписание', true],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
+  const T = [['today','🗓 Уроки по расписанию', !DEMO && (can('lessons_write') || can('reports_view'))],['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['sched','🗓 Расписание', true],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
   if (!T.some(x => x[0] === aState.tab)) aState.tab = T[0][0];
   T.forEach(([kk,l]) => tabs.append(el('button',{class: aState.tab === kk ? 'on' : '', onclick: () => { if (kk === 'cards') cState.view = 'list'; aState.tab = kk; render(); }}, l)));
   w.append(tabs);
@@ -1278,7 +1278,7 @@ function planEditor(subj, group) {
 let lessonOpen = null;
 function lessonEditor(l, kids, onClose) {
   const c = el('div',{class:'card', style:'border-color:var(--lime)'});
-  c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, onClose ? 'Посещаемость, оценки, материалы' : `${fmtD(l.date)} · ${SNAME[l.subj]} · ${l.topic || 'тема не указана'}`), onClose ? null : el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { lessonOpen = null; render(); }}, 'Закрыть')));
+  c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, onClose ? '4. Оценки 1–10, файлы ДЗ, темы по ученикам' : `${fmtD(l.date)} · ${SNAME[l.subj]} · ${l.topic || 'тема не указана'}`), onClose ? null : el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { lessonOpen = null; render(); }}, 'Закрыть')));
   if (l.hw) c.append(el('p',null, el('b',null,'ДЗ: '), l.hw));
   // материалы
   const fs = (S.files || []).filter(f => f.lesson_id === l.id && f.kind === 'lesson');
@@ -1287,12 +1287,12 @@ function lessonEditor(l, kids, onClose) {
   c.append(el('div',{class:'hdr', style:'margin:8px 0'}, el('b',null,'Материалы и ДЗ для скачивания:'), ...fs.map(f => [fileLink(f), el('button',{class:'x', onclick: async () => { if (confirm(`Удалить «${f.name}»?`) && await api('file_del', {id: f.id})) await reload('Удалено'); }}, '×')]),
     fi, el('button',{class:'btn sec sm', onclick: () => fi.click()}, '📎 Загрузить файл')), el('p',{class:'muted small', style:'margin:0 0 8px'},'Фото, PDF, Word, Excel до 5 МБ. Родители только скачивают — если ребёнок потерял задание. Оценку за ДЗ ставите здесь в колонке «ДЗ».'));
   // таблица учеников
-  const t = el('table'); t.append(el('tr',null, el('th',null,'Ученик'), el('th',null,'Был'), el('th',null,'Работа на уроке (1–10)'), el('th',null,'ДЗ (1–10)'), el('th',null,'Темы с учеником')));
+  const t = el('table'); t.append(el('tr',null, el('th',null,'Ученик'), onClose ? null : el('th',null,'Был'), el('th',null,'Работа на уроке (1–10)'), el('th',null,'ДЗ (1–10)'), el('th',null,'Темы с учеником')));
   const sc = (sid, field, val) => { const x = inp({type:'number', min:1, max:10, step:1, value: val ?? '', class:'in sc', style:'width:64px;margin:0'}); const paint = () => { const L = LVL(x.value ? +x.value : null); x.style.borderColor = L ? L[2] : ''; }; paint();
     x.addEventListener('change', async () => { const v = x.value === '' ? null : Math.round(+x.value); if (v != null && (v < 1 || v > 10)) { toast('Оценка от 1 до 10'); return; } if (await api('lesson_mark', {lesson_id: l.id, sid, [field]: v})) { const m = (S.marks || []).find(y => y.lesson_id === l.id && y.student_id === sid); if (m) m[field] = v; else (S.marks = S.marks || []).push({lesson_id: l.id, student_id: sid, hw: field === 'hw' ? v : null, act: field === 'act' ? v : null}); paint(); } }); return x; };
   kids.forEach(s => { const m = (S.marks || []).find(y => y.lesson_id === l.id && y.student_id === s.id) || {};
     const pr = el('input',{type:'checkbox', checked: l.sids.includes(s.id) ? '' : null}); pr.addEventListener('change', async () => { if (await api('lesson_mark', {lesson_id: l.id, sid: s.id, present: pr.checked})) { if (pr.checked) l.sids.push(s.id); else l.sids = l.sids.filter(x => x !== s.id); } });
-    t.append(el('tr',null, el('td',null, s.name), el('td',null, pr), el('td',null, sc(s.id, 'act', m.act)), el('td',null, sc(s.id, 'hw', m.hw)), el('td',null, stopicBtn(l, s))));
+    t.append(el('tr',null, el('td',null, s.name), onClose ? null : el('td',null, pr), el('td',null, sc(s.id, 'act', m.act)), el('td',null, sc(s.id, 'hw', m.hw)), el('td',null, stopicBtn(l, s))));
     if (lessonTopicOpen === s.id) t.append(el('tr',{class:'pausing'}, el('td',{colspan:6}, stopicPanel(l, s)))); });
   if (l.plan_id) c.append(el('div',{class:'hdr', style:'margin:6px 0'}, el('span',{class:'small'}, 'Тема урока из программы — отметить всем присутствующим:'), ...[50, 100].map(v => el('button',{class:'btn sec sm', onclick: async () => { const sids = kids.filter(x => l.sids.includes(x.id)).map(x => x.id); if (!sids.length) return toast('Никто не отмечен присутствующим'); if (await api('stopic_set', {lesson_id: l.id, plan_id: l.plan_id, sids, pct: v})) await reload(`Тема урока: ${v}% для ${sids.length} уч.`); }}, v + '%'))));
   c.append(el('div',{class:'tw'}, t), el('p',{class:'muted small'},'Шкала для всех учителей: 1–4 низкий, 5–7 средний, 8–10 высокий уровень. Сохраняется само.'));
@@ -1550,7 +1550,7 @@ const slotLessonOf = (sl, date) => (S.lessons || []).find(l => l.date === date &
 const attOf = (l, sid) => !l ? null : l.sids.includes(sid) ? 'p' : (S.abs || []).some(a => a.lesson_id === l.id && a.student_id === sid) ? 'a' : null;
 const kidsOfGrp = g => (S.students || []).filter(s => s.group === g && !s.paused).sort((a, b) => a.name.localeCompare(b.name));
 
-let dState = { date: today, all: null, open: null, cmt: null };
+let dState = { date: today, all: null, open: null, cmt: null, view: 'day', slot: null };
 async function markAtt(sl, date, sids, status) {
   const r = await api('att_mark', { date, subj: sl.subj, group: sl.b.grp, time: sl.t, sids, status });
   if (!r) return;
@@ -1566,35 +1566,76 @@ async function openSlotLesson(sl, date) {
   if (!l) { const r = await api('slot_lesson', { date, subj: sl.subj, group: sl.b.grp, time: sl.t }); if (!r) return; await load(); l = (S.lessons || []).find(x => x.id === r.id); }
   if (l) { dState.open = l.id; render(); scrollTo({ top: 0 }); }
 }
+function openSlot(sl, date) {
+  const l = slotLessonOf(sl, date);
+  if (l) { dState.open = l.id; dState.slot = null; render(); scrollTo({ top: 0 }); return; }
+  if (date <= today && sl.subj && sl.b.grp && kidsOfGrp(sl.b.grp).length && canMark(sl.subj)) return openSlotLesson(sl, date);
+  dState.slot = { bid: sl.b.id, t: sl.t, date }; render(); scrollTo({ top: 0 });
+}
+function slotStatus(sl, date) {
+  if (!sl.subj) return el('span',{class:'pill p-g'}, '—');
+  const kids = sl.b.grp ? kidsOfGrp(sl.b.grp) : []; if (!kids.length) return el('span',{class:'pill p-warn'}, 'нет учеников');
+  const l = slotLessonOf(sl, date), np = kids.filter(s => attOf(l, s.id) === 'p').length, nm = kids.filter(s => attOf(l, s.id)).length;
+  if (date > today) return el('span',{class:'pill p-g'}, `${kids.length} уч.`);
+  return nm ? el('span',{class:'pill ' + (nm === kids.length ? 'p-ok' : 'p-warn')}, `✓ ${np} из ${kids.length}`) : el('span',{class:'pill p-bad'}, 'не отмечен');
+}
 function todayTab() {
   const W = el('div');
   if (dState.open) { const l = (S.lessons || []).find(x => x.id === dState.open); if (l) return lessonPage(l); dState.open = null; }
-  if (!gridBlocks().length) { W.append(el('div',{class:'card'}, el('h2',null,'Уроки на день'), el('p',{class:'muted'}, 'Расписание ещё не загружено. ' + (can('students_manage') || can('settings_manage') ? 'Загрузите Excel во вкладке «🗓 Расписание».' : 'Администратор загружает его во вкладке «🗓 Расписание».')))); return W; }
+  if (dState.slot) { const sl = slotsOn(dState.slot.date).find(x => x.b.id === dState.slot.bid && x.t === dState.slot.t); if (sl) return slotPage(sl, dState.slot.date); dState.slot = null; }
+  if (!gridBlocks().length) { W.append(el('div',{class:'card'}, el('h2',null,'Расписание'), el('p',{class:'muted'}, 'Расписание ещё не загружено. ' + (can('students_manage') || can('settings_manage') ? 'Загрузите Excel во вкладке «🗓 Расписание».' : 'Его загружает администратор.')))); return W; }
   const mineOnly = dState.all == null ? !(S.me.owner || ADMIN_PERMS.some(can)) : !dState.all;
-  const date = dState.date, all = slotsOn(date), list = mineOnly ? all.filter(slotMine) : all;
+  const date = dState.date, week = dState.view === 'week';
+  const pick = list => mineOnly ? list.filter(slotMine) : list;
+  const mon = addDays(date, 1 - dowOf(date));
   const nav = el('div',{class:'hdr daynav'},
-    el('button',{class:'btn sec sm', onclick: () => { dState.date = addDays(date, -1); render(); }}, '‹'),
-    el('b',{style:'font-size:17px'}, `${DAYL[dowOf(date)]}, ${fmtD(date)}`),
-    el('button',{class:'btn sec sm', onclick: () => { dState.date = addDays(date, 1); render(); }}, '›'),
-    date !== today ? el('button',{class:'btn sec sm', onclick: () => { dState.date = today; render(); }}, 'Сегодня') : null,
-    el('div',{class:'seg', style:'margin-left:auto'}, el('button',{class: mineOnly ? 'on' : '', onclick: () => { dState.all = false; render(); }}, 'Мои уроки'), el('button',{class: mineOnly ? '' : 'on', onclick: () => { dState.all = true; render(); }}, 'Все уроки')));
-  W.append(el('div',{class:'card'}, nav, el('p',{class:'muted small', style:'margin:8px 0 0'}, 'Отметьте, кто пришёл: ✓ был, ✗ нет. Нажмите «Открыть урок» — там тема, оценки 1–10, файлы ДЗ и комментарий за этот день.')));
+    el('button',{class:'btn sec sm', onclick: () => { dState.date = addDays(date, week ? -7 : -1); render(); }}, '‹'),
+    el('b',{style:'font-size:17px'}, week ? `Неделя ${fmtD(mon)} – ${fmtD(addDays(mon, 5))}` : `${DAYL[dowOf(date)]}, ${fmtD(date)}`),
+    el('button',{class:'btn sec sm', onclick: () => { dState.date = addDays(date, week ? 7 : 1); render(); }}, '›'),
+    date !== today ? el('button',{class:'btn sec sm', onclick: () => { dState.date = today; render(); }}, 'Сегодня') : null);
+  const segs = el('div',{class:'hdr', style:'margin-top:8px'},
+    el('div',{class:'seg'}, el('button',{class: week ? '' : 'on', onclick: () => { dState.view = 'day'; render(); }}, 'День'), el('button',{class: week ? 'on' : '', onclick: () => { dState.view = 'week'; render(); }}, 'Неделя')),
+    el('div',{class:'seg'}, el('button',{class: mineOnly ? 'on' : '', onclick: () => { dState.all = false; render(); }}, 'Мои уроки'), el('button',{class: mineOnly ? '' : 'on', onclick: () => { dState.all = true; render(); }}, 'Все уроки')));
+  W.append(el('div',{class:'card'}, nav, segs, el('p',{class:'muted small', style:'margin:8px 0 0'}, 'Нажмите на урок — откроется список детей: отметка, новенький, комментарии, тема, оценки и сообщение родителям.')));
+  if (week) { W.append(weekGrid(mon, pick)); return W; }
+  const all = slotsOn(date), list = pick(all);
   if (!mineOnly && (S.me.owner || ADMIN_PERMS.some(can)) && all.length) W.append(markControl(all, date));
-  if (!list.length) W.append(el('div',{class:'card muted'}, mineOnly && all.length ? `У вас в этот день уроков нет. Всего уроков в центре: ${all.length} — нажмите «Все уроки».` : 'В этот день уроков по расписанию нет.'));
-  list.forEach(sl => W.append(slotCard(sl, date)));
+  if (!list.length) { W.append(el('div',{class:'card muted'}, mineOnly && all.length ? `У вас в этот день уроков нет. Всего уроков в центре: ${all.length} — нажмите «Все уроки».` : 'В этот день уроков по расписанию нет.')); return W; }
+  const c = el('div',{class:'card lrows'});
+  list.forEach(sl => c.append(el('button',{class:'lrow', onclick: () => openSlot(sl, date)},
+    el('span',{class:'lr-t'}, sl.t), el('span',{class:'lr-g'}, el('b',null, sl.b.grp || sl.b.label), el('span',{class:'muted small'}, ` · ${sl.subj ? SNAME[sl.subj] : sl.subjText}${mineOnly ? '' : ' · ' + (sl.acc ? sl.acc.name.split(' ').slice(0, 2).join(' ') : sl.teacher || '—')}`)),
+    slotStatus(sl, date), el('span',{class:'lr-go'}, '›'))));
+  W.append(c); return W;
+}
+function weekGrid(mon, pick) {
+  const days = [1, 2, 3, 4, 5, 6].map(i => addDays(mon, i - 1)); const byDay = days.map(d => pick(slotsOn(d)));
+  const times = [...new Set(byDay.flat().map(sl => sl.t))].sort((a, b) => tStart(a) - tStart(b));
+  if (!times.length) return el('div',{class:'card muted'}, 'На этой неделе уроков нет.');
+  const t = el('table',{class:'sched wk wkme'}); t.append(el('tr',null, el('th',null,'Время'), ...days.map(d => el('th',{class: d === today ? 'hl' : ''}, `${DAYN[dowOf(d)]} ${d.slice(8)}.${d.slice(5, 7)}`))));
+  times.forEach(tm => t.append(el('tr',null, el('th',{class:'tm'}, tm), ...days.map((d, i) => el('td',{class: (d === today ? 'hl' : '') + (byDay[i].some(x => x.t === tm) ? '' : ' empty')},
+    ...byDay[i].filter(x => x.t === tm).map(sl => el('button',{class:'wkb', style: sl.subj ? `background:${SUBJC[sl.subj]}` : '', onclick: () => openSlot(sl, d)}, el('b',null, sl.b.grp || sl.b.label), el('span',null, sl.subj ? SNAME[sl.subj] : sl.subjText), slotStatus(sl, d))))))));
+  return el('div',{class:'card'}, el('div',{class:'tw'}, t));
+}
+function slotPage(sl, date) {
+  const W = el('div'); const back = () => { dState.slot = null; render(); };
+  W.append(el('div',{class:'hdr', style:'margin-bottom:10px'}, el('button',{class:'btn sec sm', onclick: back}, '← К расписанию')));
+  W.append(slotCard(sl, date, { page: true }));
+  if (date > today) W.append(el('p',{class:'muted small'}, 'Тема, оценки и комментарии откроются в день урока.'));
   return W;
 }
-function slotCard(sl, date) {
+function slotCard(sl, date, opts = {}) {
   const c = el('div',{class:'card slot'}); const l = slotLessonOf(sl, date);
   const kids = sl.b.grp ? kidsOfGrp(sl.b.grp) : [];
   const st = kids.map(s => attOf(l, s.id)); const np = st.filter(x => x === 'p').length, na = st.filter(x => x === 'a').length, nq = st.filter(x => !x).length;
-  c.append(el('div',{class:'hdr', style:'align-items:flex-start'},
+  if (opts.page) c.append(el('div',{class:'hdr'}, opts.title ? el('h2',{style:'margin:0'}, opts.title) : el('b',null, `${sl.t} · ${sl.b.grp || sl.b.label} · ${sl.subj ? SNAME[sl.subj] : sl.subjText}`), kids.length ? el('div',{class:'slot-cnt'}, el('span',{class:'pill p-ok'}, `✓ ${np}`), el('span',{class:'pill p-bad'}, `✗ ${na}`), nq ? el('span',{class:'pill p-g'}, `не отмечено ${nq}`) : null) : null));
+  else c.append(el('div',{class:'hdr', style:'align-items:flex-start'},
     el('div',null, el('div',{class:'slot-t'}, sl.t), el('div',null, el('b',{style:'font-size:16px'}, sl.b.grp || sl.b.label), ' · ', sl.subj ? SNAME[sl.subj] : sl.subjText),
       el('div',{class:'muted small'}, (sl.acc ? sl.acc.name : sl.teacher || 'учитель не указан') + (sl.b.grp && normQ(sl.b.label) !== normQ(sl.b.grp) ? ` · по расписанию: ${sl.b.label}` : ''))),
     kids.length ? el('div',{class:'slot-cnt'}, el('span',{class:'pill p-ok'}, `✓ ${np}`), el('span',{class:'pill p-bad'}, `✗ ${na}`), nq ? el('span',{class:'pill p-g'}, `не отмечено ${nq}`) : null) : null));
-  if (l && l.topic) c.append(el('p',{class:'small', style:'margin:6px 0 0'}, el('b',null,'Тема: '), l.topic));
+  if (l && l.topic && !opts.page) c.append(el('p',{class:'small', style:'margin:6px 0 0'}, el('b',null,'Тема: '), l.topic));
   if (!sl.subj) { c.append(el('p',{class:'muted small'}, `«${sl.subjText}» — не из списка предметов кабинета, отметка не ведётся.`)); return c; }
   if (!sl.b.grp || !kids.length) { c.append(claimPanel(sl, date)); return c; }
+  if (opts.page && dState.slot && date <= today && canMark(sl.subj)) c.append(el('div',{class:'hdr', style:'margin-top:8px'}, el('button',{class:'btn', style:'margin-left:auto', onclick: () => { dState.slot = null; openSlotLesson(sl, date); }}, 'Открыть урок →')));
   const ok = canMark(sl.subj), future = date > today;
   if (future) c.append(el('p',{class:'muted small'}, 'Урок ещё не прошёл — отметка откроется в день урока.'));
   const lst = el('div',{class:'att'});
@@ -1608,15 +1649,17 @@ function slotCard(sl, date) {
   if (ok && !future) c.append(el('div',{class:'hdr', style:'margin-top:10px'},
     nq ? el('button',{class:'btn sec sm', onclick: () => markAtt(sl, date, kids.filter((s, i) => !st[i]).map(s => s.id), 'p')}, `✓ Остальные пришли (${nq})`) : null,
     el('button',{class:'btn sec sm', title:'Ребёнок пришёл, но его нет в списке группы', onclick: () => { claimState[ck] = claimState[ck] || { sel: new Set(), q: '', all: false }; claimState[ck].open = !claimState[ck].open; render(); }}, '＋ Новый ребёнок'),
-    el('button',{class:'btn sm', style:'margin-left:auto', onclick: () => openSlotLesson(sl, date)}, 'Открыть урок → тема, оценки, комментарий')));
-  else if (l) c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { dState.open = l.id; render(); scrollTo({top:0}); }}, 'Открыть урок')));
+    opts.page ? null : el('button',{class:'btn sm', style:'margin-left:auto', onclick: () => openSlotLesson(sl, date)}, 'Открыть урок → тема, оценки, комментарий')));
+  else if (l && !opts.page) c.append(el('div',{class:'hdr', style:'margin-top:10px'}, el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { dState.open = l.id; render(); scrollTo({top:0}); }}, 'Открыть урок')));
   return c;
 }
 function lessonPage(l) {
   const W = el('div'); const kids = kidsOfGrp(l.grp); const back = () => { dState.open = null; dState.cmt = null; render(); };
-  W.append(el('div',{class:'hdr', style:'margin-bottom:10px'}, el('button',{class:'btn sec sm', onclick: back}, '← К урокам дня'), el('span',{class:'muted'}, `${DAYL[dowOf(l.date)]}, ${fmtD(l.date)}${l.time ? ' · ' + l.time : ''} · ${l.grp} · ${SNAME[l.subj]}`)));
+  W.append(el('div',{class:'hdr', style:'margin-bottom:10px'}, el('button',{class:'btn sec sm', onclick: back}, '← К расписанию'), el('span',{class:'muted'}, `${DAYL[dowOf(l.date)]}, ${fmtD(l.date)}${l.time ? ' · ' + l.time : ''} · ${l.grp} · ${SNAME[l.subj]}`)));
+  const sl = l.time ? slotsOn(l.date).find(x => x.b.grp === l.grp && x.subj === l.subj && x.t === l.time) : null;
+  if (sl) W.append(slotCard(sl, l.date, { page: true, title: '1. Кто на уроке' }));
   const ok = canMark(l.subj);
-  const f = el('div',{class:'card'}); f.append(el('h2',null, 'Тема урока'));
+  const f = el('div',{class:'card'}); f.append(el('h2',null, '3. Тема и домашнее задание'));
   const plt = (S.plan || []).filter(p => p.subj === l.subj && p.grp === l.grp);
   const opts = () => [...plt.filter(p => !p.done_at || p.title === l.topic).map(p => ({ v: p.title, hint: 'из программы' })), ...topicsFor(l.subj).map(v => ({ v, hint: '' }))].filter((x, i, a) => a.findIndex(y => y.v === x.v) === i);
   const tc = combo({ value: l.topic || '', placeholder: 'Тема урока — начните вводить или выберите из программы', options: opts, allowNew: false, style:'flex:1;min-width:240px' });
@@ -1625,11 +1668,8 @@ function lessonPage(l) {
   f.append(el('div',{class:'hdr'}, tc), hw, el('div',{class:'hdr'}, el('label',{style:'display:flex;gap:6px;align-items:center'}, vis, 'Показать родителям'),
     ok ? el('button',{class:'btn', style:'margin-left:auto', onclick: async () => { const t = tc.input.value.trim(); if (t.length < 2) return toast('Впишите тему'); const pl = plt.find(p => normQ(p.title) === normQ(t));
       if (await api('lesson_upd', { id: l.id, topic: t, hw: hw.value, vis: vis.checked, plan_id: pl ? pl.id : null })) await reload('Тема сохранена'); }}, 'Сохранить тему') : null));
-  W.append(f);
-  W.append(lessonEditor(l, kids, back));
-  if (canMark(l.subj)) W.append(lessonMsgCard(l));
   // комментарии за этот день
-  const cc = el('div',{class:'card'}); cc.append(el('h2',null, `Комментарии за ${fmtD(l.date)}`), el('p',{class:'muted small', style:'margin-top:0'}, '«Родителю» — увидит родитель этого ребёнка. «Внутренний» — только сотрудники.'));
+  const cc = el('div',{class:'card'}); cc.append(el('h2',null, `2. Комментарии за ${fmtD(l.date)}`), el('p',{class:'muted small', style:'margin-top:0'}, '«Родителю» — увидит родитель этого ребёнка. «Внутренний» — только сотрудники.'));
   kids.forEach(s => {
     const mine = (S.comments || []).filter(c => c.student_id === s.id && (c.lesson_id === l.id || (!c.lesson_id && c.date === l.date)));
     const row = el('div',{class:'row', style:'display:block'});
@@ -1645,9 +1685,16 @@ function lessonPage(l) {
     }
     cc.append(row);
   });
-  W.append(cc);
+  W.append(cc, f, lessonEditor(l, kids, back));
+  if (canMark(l.subj)) W.append(lessonMsgCard(l));
+  W.append(el('div',{class:'card'}, el('h2',null, `Для группы ${l.grp}`), el('div',{class:'hdr'},
+    can('qtests_write') ? el('button',{class:'btn sec', onclick: () => goTeacher('qtest', l.grp)}, '📷 Тест по вопросам') : null,
+    can('scores_edit') ? el('button',{class:'btn sec', onclick: () => goTeacher('test', l.grp)}, '🧮 Баллы за месяц') : null,
+    el('button',{class:'btn sec', onclick: () => goTeacher('group', l.grp)}, '📊 Сводка группы'),
+    can('lessons_write') ? el('button',{class:'btn sec', onclick: () => goTeacher('lessons', l.grp)}, '📚 Все уроки группы') : null)));
   return W;
 }
+function goTeacher(tab, grp) { tState.group = grp; tState.tab = tab; dState.open = null; dState.slot = null; if (typeof aState !== 'undefined') aState.tab = 'work'; render(); scrollTo({ top: 0 }); }
 
 // ---------- просмотр расписания
 let gState = { view: 'groups', grp: '', draft: null, name: '' };
@@ -1786,7 +1833,7 @@ function scheduleTab() {
 let msgState = {};
 function lessonMsgCard(l) {
   const st = msgState[l.id] = msgState[l.id] || { text: '', out: '', lang: 'kk' };
-  const c = el('div',{class:'card'}); c.append(el('h2',null,'📣 Сообщение родителям группы'),
+  const c = el('div',{class:'card'}); c.append(el('h2',null,'5. 📣 Сообщение родителям группы'),
     el('p',{class:'muted small', style:'margin-top:0'}, 'Напишите как есть: что прошли, что делали на уроке, что задано домой. Gemini оформит красиво, вы проверите и отправите в нужный чат WhatsApp. Имена детей в Gemini не передаются.'));
   const ta = el('textarea',{class:'in', rows:4, placeholder:'Например: прошли проценты, решали задачи на скидки, у доски хорошо работали. ДЗ: №45–48, повторить таблицу.'}); ta.value = st.text; ta.addEventListener('input', () => st.text = ta.value);
   const lg = el('select',{class:'in', style:'width:auto;margin:0'}, ...[['kk','Қазақша'],['ru','Русский'],['both','Екі тілде / на двух']].map(([v, t]) => el('option',{value:v, selected: st.lang === v ? '' : null}, t))); lg.addEventListener('change', () => st.lang = lg.value);
