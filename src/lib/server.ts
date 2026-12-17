@@ -113,7 +113,7 @@ export async function state(D: D1Database, me: Acc | null) {
   }
 
   // сотрудники
-  const students = (await D.prepare("SELECT id, name, grp, weak, paused, pause_reason, paused_at, added_at FROM students WHERE archived = 0 ORDER BY grp, name").all()).results as any[];
+  const students = (await D.prepare("SELECT id, name, grp, weak, paused, pause_reason, paused_at, added_at, diag_none FROM students WHERE archived = 0 ORDER BY grp, name").all()).results as any[];
   const scores = (await D.prepare("SELECT student_id, month, subj, val, grp FROM scores").all()).results as any[];
   const comments = (await D.prepare("SELECT c.*, a.name AS author FROM comments c LEFT JOIN accounts a ON a.id = c.author_id ORDER BY c.date DESC, c.id DESC").all()).results;
   const lessons = (await D.prepare("SELECT l.*, (SELECT json_group_array(student_id) FROM lesson_att WHERE lesson_id = l.id) AS sids FROM lessons l ORDER BY date DESC").all()).results as any[];
@@ -122,7 +122,7 @@ export async function state(D: D1Database, me: Acc | null) {
   const staff = (await D.prepare("SELECT a.id, a.role_id, a.owner, a.onboarded, a.onb_step, a.onb_at, r.name AS role_name, a.name, a.subj, a.last_login, a.temp" + (can(me, "staff_manage") ? ", a.phone" : "") + " FROM accounts a LEFT JOIN roles r ON r.id = a.role_id WHERE a.role != 'parent' ORDER BY a.owner DESC, r.sort, a.name").all()).results as any[];
   const out: any = {
     me: meOut, months,
-    students: students.map(s => ({ id: s.id, name: s.name, group: s.grp, weak: JSON.parse(s.weak), paused: !!s.paused, pauseReason: s.pause_reason, pausedAt: s.paused_at, addedAt: s.added_at,
+    students: students.map(s => ({ id: s.id, name: s.name, group: s.grp, weak: JSON.parse(s.weak), paused: !!s.paused, pauseReason: s.pause_reason, pausedAt: s.paused_at, addedAt: s.added_at, diagNone: s.diag_none || null,
       mgrp: Object.fromEntries(scores.filter(x => x.student_id === s.id && x.grp).map(x => [x.month, x.grp])),
       months: Object.fromEntries(months.map(m => [m.month, SUBJ.map(sj => { const r = scores.find(x => x.student_id === s.id && x.month === m.month && x.subj === sj); return r ? r.val : null; })])) })),
     comments, staff: staff.map(s => ({ ...s, subj: JSON.parse(s.subj) })),
@@ -361,6 +361,24 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       const q = await D.prepare("SELECT subj, author_id FROM qtests WHERE id = ?").bind(a.qid).first<{ subj: string; author_id: string }>(); need(q, "Тест не найден");
       need(can(M, "qtests_write") && canSubj(M, q!.subj) && (q!.author_id === M.id || M.owner || can(M, "staff_manage")), "Удалить может автор теста или администратор");
       await D.batch([D.prepare("DELETE FROM qmarks WHERE qtest_id = ?").bind(a.qid), D.prepare("DELETE FROM qtests WHERE id = ?").bind(a.qid)]);
+      return { ok: true };
+    }
+    case "student_diag_none": {
+      need(can(M, "students_manage"), "Нет права");
+      await D.prepare("UPDATE students SET diag_none = ? WHERE id = ?").bind(a.reason ? String(a.reason).slice(0, 120) : null, a.id).run(); return { ok: true };
+    }
+    case "student_merge": {
+      // Дубль → в основную карточку: переносим всё, что привязано к копии, копию удаляем
+      need(can(M, "students_manage"), "Нет права объединять учеников");
+      const from = Number(a.from), into = Number(a.into); need(from && into && from !== into, "Выберите двух разных учеников");
+      const fs = await D.prepare("SELECT id, grp FROM students WHERE id = ?").bind(from).first<{ id: number; grp: string }>(); const is = await D.prepare("SELECT id FROM students WHERE id = ?").bind(into).first(); need(fs && is, "Ученик не найден");
+      const T = ["parent_kids", "scores", "score_log", "lesson_att", "lesson_abs", "lesson_marks", "qmarks", "comments", "topic_scores", "ai_notes", "student_files", "student_topics"];
+      const grp = String(a.group || "").trim().slice(0, 80);
+      await D.batch([
+        ...T.flatMap(t => [D.prepare(`UPDATE OR IGNORE ${t} SET student_id = ? WHERE student_id = ?`).bind(into, from), D.prepare(`DELETE FROM ${t} WHERE student_id = ?`).bind(from)]),
+        ...(grp ? [D.prepare("UPDATE students SET grp = ? WHERE id = ?").bind(grp, into)] : []),
+        D.prepare("DELETE FROM students WHERE id = ?").bind(from),
+      ]);
       return { ok: true };
     }
     case "students_move": {
