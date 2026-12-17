@@ -1058,7 +1058,7 @@ function demoApi(action, a) {
 }
 const DEMO_STEPS = [
   { t: 'Добро пожаловать!', d: 'Это короткое обучение на ДЕМО-данных — ничего реального вы не испортите. Пройдите все шаги по порядку: кнопка «Дальше» откроется, когда шаг будет выполнен. В конце вы сможете работать с настоящими учениками. Займёт 7–10 минут.', ok: () => true },
-  { t: 'Добавьте ученика', d: 'Откройте вкладку «🗂 Ученики и группы» и выберите группу «Демо-группа» — сразу видно, кто в ней. Если ребёнок уже заведён, его не создают заново, а переводят галочкой. Сейчас добавьте нового: в «Нет в списке? Новый ученик» впишите имя и фамилию (например, свои), отметьте «Диагностики нет» и нажмите «＋ Добавить в «Демо-группа»». В реальной работе учеников добавляет администратор.', hl: ['🗂 Ученики и группы', '＋ Добавить в'], ok: () => !!demoNew() },
+  { t: 'Добавьте ученика', d: 'Откройте «🗂 Ученики и группы». Группа «Демо-группа» уже выбрана. В поле «Кого добавить?» впишите имя и фамилию (например, свои). Если ребёнок уже есть в кабинете — он появится в списке, жмёте «＋ Сюда». Нового нет — жмёте «＋ Создать нового», потом «Нет диагностики». В реальной работе учеников добавляет администратор.', hl: ['🗂 Ученики и группы', '＋ Создать нового', 'Нет диагностики'], ok: () => !!demoNew() },
   { t: 'Внесите месячный балл', d: () => `Вкладка «📝 Журнал и тесты» → «📝 Тесты» → «🧮 Баллы за месяц» → месяц «Декабрь». В строке «${demoNew().name}» впишите балл по АНГЛИЙСКОМУ (например, 150 из 200). Сохраняется само.`, hl: ['📝 Журнал и тесты', '🧮 Баллы за месяц', 'Декабрь'], ok: () => demoNew().months['2026-12'][3] != null },
   { t: 'Создайте тест по фото', d: '«📝 Тесты» → «📷 Тест по вопросам» → «＋ Месячный тест» (недельный делается так же — кнопка «＋ Недельный тест»). Предмет — Математика. Нажмите «📎 Взять пример фото» (в работе вы фотографируете распечатку телефоном или загружаете PDF / Word / Excel), затем «2. Распознать вопросы и темы (ИИ)». ИИ сам подберёт тему к каждому вопросу — проверьте и нажмите «4. Сохранить тест».', hl: ['📷 Тест по вопросам', '＋ Месячный тест', '📎 Взять пример фото', '2. Распознать вопросы и темы (ИИ)', '4. Сохранить тест'], ok: () => DEMO.S.qtests.length > 0 },
   { t: 'Отметьте ошибки ученика', d: () => `Допустим, ${demoNew().name} ошибся в вопросах 1 и 4. Вопрос 1 — про скидку 15%, поэтому ИИ записал тему «${DEMO.S.qtests[0].topics[0]}». В строке ученика в поле «Ошибки» впишите «1, 4» и нажмите Enter или кликните мимо. Остальные вопросы станут верными. Так по каждой теме считается %.`, hl: [], ok: () => { const q = DEMO.S.qtests[0], m = q && q.marks[demoNew().id]; return !!m && m.includes('0'); } },
@@ -1932,60 +1932,62 @@ const similarKids = (name, exceptId) => name.trim().length < 3 ? [] : (S.student
 const freeGrp = g => /распредел/i.test(g) || g === 'Без группы';
 const parentsOf = id => (S.parents || []).filter(p => p.sids.includes(id) && !p.disabled);
 let skState = { g: '', src: null, q: '', sel: new Set(), bulk: false, preview: null, newName: '' };
-async function moveKids(sids, g) { if (!g) return toast('Выберите группу'); const r = await api('students_move', { sids, group: g }); if (r) { skState.sel = new Set(); await reload(`Переведено в «${g}»: ${r.moved}`); } }
+async function moveKids(sids, g) { if (!g) return toast('Выберите группу'); const r = await api('students_move', { sids, group: g }); if (r) { skState.sel = new Set(); skState.q = ''; skState.pick = null; await reload(sids.length === 1 ? `Добавлен в «${g}»` : `Переведено в «${g}»: ${r.moved}`); } }
 function groupKidsCard() {
   const c = el('div',{class:'card'}); const gs = groups();
   if (!skState.g || (!gs.includes(skState.g) && !skState.newGrp)) skState.g = gs.find(g => !freeGrp(g)) || gs[0] || '';
-  const gsel = el('select',{class:'in', style:'width:auto;margin:0;font-weight:600', onchange: e => { if (e.target.value === '__new') { skState.newGrp = true; skState.g = ''; } else { skState.newGrp = false; skState.g = e.target.value; } skState.sel = new Set(); skState.src = null; render(); }},
+  const gsel = el('select',{class:'in', style:'width:auto;margin:0;font-weight:600;font-size:16px', onchange: e => { if (e.target.value === '__new') { skState.newGrp = true; skState.g = ''; } else { skState.newGrp = false; skState.g = e.target.value; } skState.q = ''; skState.pick = null; skState.preview = null; render(); }},
     ...gs.map(g => el('option',{value:g, selected: g === skState.g && !skState.newGrp ? '' : null}, `${g} (${kidsOfGrp(g).length})`)), el('option',{value:'__new', selected: skState.newGrp ? '' : null}, '＋ Новая группа…'));
   c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, 'Ученики группы'), gsel));
-  if (skState.newGrp) { const ng = inp({type:'text', value: skState.g, placeholder:'Название группы, например 3-1 утро', style:'width:260px;margin:0'}); ng.addEventListener('change', () => { skState.g = ng.value.trim(); render(); }); c.append(el('div',{class:'hdr', style:'margin-top:8px'}, el('span',{class:'small'}, 'Новая группа:'), ng, el('span',{class:'muted small'}, 'появится, когда добавите в неё первого ребёнка'))); }
-  if (!skState.g && !skState.newGrp && DEMO && gs.includes('Демо-группа')) skState.g = 'Демо-группа';
+  if (skState.newGrp) { const ng = inp({type:'text', value: skState.g, placeholder:'Название новой группы, например 3-1 утро', style:'flex:1;min-width:220px;margin:0'}); ng.addEventListener('change', () => { skState.g = ng.value.trim(); render(); }); c.append(el('div',{class:'hdr', style:'margin-top:8px'}, ng, el('button',{class:'btn sec'}, 'Готово'))); }
   const g = skState.g; if (!g) return c;
+  const gr = gGrade(g), backTo = s => { const f = gs.find(x => freeGrp(x) && x !== 'Без группы' && gGrade(x) === gGrade(s.group === g ? g : s.group)); return f || 'Без группы'; };
   const inG = kidsOfGrp(g);
-  c.append(el('div',{class:'chips', style:'margin:10px 0'}, ...(inG.length ? inG.map(s => el('span',{class:'chip'}, s.name, parentsOf(s.id).length ? '' : el('span',{class:'muted', title:'нет родителя'}, ' · без родителя'))) : [el('span',{class:'muted small'}, 'В группе пока никого.')])));
-  // A. из уже заведённых
-  const gr = gGrade(g), srcs = gs.filter(x => x !== g);
-  const src = skState.src != null ? skState.src : (srcs.find(x => freeGrp(x) && gGrade(x) === gr) || '');
-  const ss = el('select',{class:'in', style:'width:auto;margin:0', onchange: e => { skState.src = e.target.value; skState.sel = new Set(); render(); }}, el('option',{value:''}, 'все ученики'), ...srcs.map(x => el('option',{value:x, selected: x === src ? '' : null}, `${x} (${kidsOfGrp(x).length})`)));
-  const q = inp({type:'search', value: skState.q, placeholder:'Поиск по имени', style:'width:170px;margin:0'}); q.dataset.k = 'skq';
-  q.addEventListener('input', () => { skState.q = q.value; clearTimeout(skState.t); skState.t = setTimeout(() => { render(); const x = document.querySelector('input[data-k="skq"]'); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 250); });
-  const pool = (S.students || []).filter(s => s.group !== g && (!src || s.group === src) && (!skState.q || nameSim(skState.q, s.name) >= 0.84 || normQ(s.name).includes(normQ(skState.q)))).sort((a, b) => a.name.localeCompare(b.name));
-  const allOn = pool.length && pool.every(s => skState.sel.has(s.id));
-  const box = el('div',{class:'bk'});
-  box.append(el('div',{class:'hdr'}, el('b',null, '＋ Добавить в группу из заведённых:'), ss, q, el('label',{class:'small', style:'display:flex;gap:6px;align-items:center'}, el('input',{type:'checkbox', checked: allOn ? '' : null, onchange: e => { pool.forEach(s => e.target.checked ? skState.sel.add(s.id) : skState.sel.delete(s.id)); render(); }}), `всех (${pool.length})`)));
-  const list = el('div',{class:'bk-list'});
-  pool.forEach(s => list.append(el('label',{class:'bk-i' + (skState.sel.has(s.id) ? ' on' : '')}, el('input',{type:'checkbox', checked: skState.sel.has(s.id) ? '' : null, onchange: e => { e.target.checked ? skState.sel.add(s.id) : skState.sel.delete(s.id); render(); }}), el('span',null, s.name), el('span',{class:'muted small'}, s.group.replace(' · распределить', ' · распр.')))));
-  if (!pool.length) list.append(el('p',{class:'muted small'}, 'Никого не найдено. Если ребёнка правда нет в кабинете — добавьте его ниже как нового.'));
-  box.append(list, el('div',{class:'hdr', style:'margin-top:8px'}, el('span',{class:'muted small'}, 'Ребёнок переводится вместе с родителем, оценками и диагностикой — заново не заводится.'),
-    el('button',{class:'btn', style:'margin-left:auto', disabled: skState.sel.size ? null : '', onclick: () => moveKids([...skState.sel], g)}, skState.sel.size ? `Перевести в «${g}» (${skState.sel.size})` : 'Отметьте детей')));
-  c.append(box);
-  // B. новый ученик
-  const nb = el('div',{class:'bk', style:'background:#fff'});
-  nb.append(el('div',{class:'hdr'}, el('b',null, 'Нет в списке? Новый ученик'), el('div',{class:'seg', style:'margin-left:auto'},
-    el('button',{class: skState.bulk ? '' : 'on', onclick: () => { skState.bulk = false; skState.preview = null; render(); }}, 'Одного'), el('button',{class: skState.bulk ? 'on' : '', onclick: () => { skState.bulk = true; render(); }}, 'Списком'))));
-  if (!skState.bulk) {
-    const nm = inp({type:'text', value: skState.newName, placeholder:'Имя и фамилия ученика', style:'flex:1;min-width:220px;margin:0'});
-    const hint = el('div',{class:'small', style:'margin-top:6px'});
-    const drawHint = () => { hint.replaceChildren(); const m = similarKids(nm.value); if (!m.length) return;
-      hint.append(el('div',{class:'warnbox'}, el('b',null, 'Похоже, этот ребёнок уже есть:'), ...m.map(x => el('div',{class:'hdr', style:'margin-top:4px'}, el('span',null, `${x.name} · ${x.group}${parentsOf(x.id).length ? ' · есть родитель' : ''}`), x.group === g ? el('span',{class:'pill p-ok'}, 'уже в этой группе') : el('button',{class:'btn sm', onclick: () => { skState.newName = ''; moveKids([x.id], g); }}, `Перевести в «${g}»`))))); };
-    nm.addEventListener('input', () => { skState.newName = nm.value; drawHint(); }); drawHint();
-    const dfi = el('input',{type:'file', multiple:'', accept:'image/*,.pdf,.doc,.docx,.xls,.xlsx', style:'display:none'}); const dlab = el('span',{class:'muted small'}, 'файл не выбран');
-    const none = el('input',{type:'checkbox'});
-    dfi.addEventListener('change', () => { dlab.textContent = dfi.files.length ? `выбрано файлов: ${dfi.files.length}` : 'файл не выбран'; if (dfi.files.length) none.checked = false; });
-    nb.append(el('div',{class:'hdr', style:'margin-top:8px'}, nm), hint,
-      el('div',{class:'diagpick'}, el('b',null,'📎 Входная диагностика с консультации'),
-        el('div',{class:'hdr'}, el('button',{class:'btn sec sm', onclick: () => dfi.click()}, 'Выбрать фото / файл'), dlab, dfi),
-        el('label',{class:'small', style:'display:flex;gap:6px;align-items:center;margin-top:6px'}, none, 'Диагностики нет — ребёнок её не проходил (не прикрепляйте случайный файл)')),
-      el('div',{class:'hdr', style:'margin-top:8px'}, el('button',{class:'btn', onclick: async () => {
-        const n = nm.value.trim().replace(/\s+/g, ' '); if (n.split(' ').length < 2) { nm.focus(); return toast('Впишите имя и фамилию полностью'); }
-        if (similarKids(n).length) return toast('Похожий ребёнок уже есть — переведите его кнопкой выше');
-        if (!dfi.files.length && !none.checked) return toast('Прикрепите диагностику или отметьте «Диагностики нет»');
-        const id = await addStudent(n, g); if (!id) return;
-        let ok = 0; if (typeof id === 'number') { for (const f of [...dfi.files].slice(0, 10)) { try { const d = await fileData(f); if (await api('sfile_upload', {sid: id, ...d, note:'консультация'})) ok++; } catch (e) { toast(String(e.message || e)); } }
-          if (!dfi.files.length) await api('student_diag_none', { id, reason: 'не проходил' }); }
-        skState.newName = ''; await reload(ok ? `Ученик добавлен, диагностика загружена (${ok})` : 'Ученик добавлен'); }}, `＋ Добавить в «${g}»`)));
+  c.append(el('div',{class:'chips', style:'margin:10px 0'}, ...(inG.length ? inG.map(s => el('span',{class:'chip'}, s.name, parentsOf(s.id).length ? '' : el('span',{class:'muted'}, ' · без родителя'),
+    freeGrp(g) ? null : el('button',{class:'chipx', title:'Убрать из группы', onclick: async () => { const to = backTo(s); if (await api('students_move', { sids: [s.id], group: to })) await reload(`${s.name} → ${to}`); }}, '✕'))) : [el('span',{class:'muted small'}, 'В группе пока никого.')])));
+  if (skState.bulk) return bulkBox(c, g);
+  // одно поле: ищем ребёнка; нашли — «＋ Сюда»; нет — «Создать нового»
+  const q = inp({type:'search', value: skState.q, placeholder:'Кого добавить? Начните писать имя', style:'width:100%;margin:0;font-size:16px;padding:12px'}); q.dataset.k = 'skq';
+  q.addEventListener('input', () => { skState.q = q.value; skState.pick = null; clearTimeout(skState.t); skState.t = setTimeout(() => { render(); const x = document.querySelector('input[data-k="skq"]'); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 300); });
+  c.append(el('div',{style:'margin-top:4px'}, q));
+  const typed = skState.q.trim().replace(/\s+/g, ' ');
+  const sameGr = s => gr && gGrade(s.group) === gr;
+  const rowOf = s => el('div',{class:'addrow'}, el('div',null, el('b',null, s.name), el('div',{class:'small muted'}, (freeGrp(s.group) ? 'ждёт группу · ' : 'сейчас в ') + s.group + (parentsOf(s.id).length ? ' · есть родитель' : ''))),
+    el('button',{class:'btn', onclick: () => moveKids([s.id], g)}, freeGrp(s.group) ? '＋ Сюда' : '⇢ Перевести сюда'));
+  const list = el('div',{class:'addlist'});
+  if (!typed) {
+    const pool = (S.students || []).filter(s => s.group !== g && freeGrp(s.group) && !s.paused && (!gr || sameGr(s) || s.group === 'Без группы')).sort((a, b) => a.name.localeCompare(b.name));
+    if (pool.length) { list.append(el('div',{class:'hdr', style:'margin:10px 0 4px'}, el('b',null, gr ? `Ждут группу (${gr} класс): ${pool.length}` : `Ждут группу: ${pool.length}`), pool.length > 1 ? el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => moveKids(pool.map(s => s.id), g)}, `＋ Всех сюда (${pool.length})`) : null)); pool.forEach(s => list.append(rowOf(s))); }
+    else list.append(el('p',{class:'muted small', style:'margin:10px 0 0'}, 'Свободных детей нет. Впишите имя ребёнка выше.'));
   } else {
+    const nq = normQ(typed);
+    const found = (S.students || []).filter(s => s.group !== g && (nameSim(typed, s.name) >= 0.84 || normQ(s.name).includes(nq))).sort((a, b) => (sameGr(b) - sameGr(a)) || (freeGrp(b.group) - freeGrp(a.group)) || a.name.localeCompare(b.name)).slice(0, 8);
+    const here = inG.filter(s => nameSim(typed, s.name) >= 0.84 || normQ(s.name).includes(nq));
+    if (here.length) list.append(el('p',{class:'small', style:'margin:10px 0 0'}, '✓ Уже в этой группе: ' + here.map(s => s.name).join(', ')));
+    if (found.length) { list.append(el('div',{style:'margin:10px 0 4px'}, el('b',null, 'Нашли в кабинете — нажмите, чтобы добавить:'))); found.forEach(s => list.append(rowOf(s))); }
+    const two = typed.split(' ').length >= 2;
+    const nb = el('div',{class:'bk', style:'background:#fff;margin-top:10px'});
+    if (!two) nb.append(el('p',{class:'small muted', style:'margin:0'}, found.length || here.length ? 'Нет нужного? Впишите имя и фамилию полностью — появится кнопка «Создать нового».' : 'Никого не нашли. Допишите фамилию — появится кнопка «Создать нового».'));
+    else if (skState.pick !== typed) nb.append(el('button',{class: found.length || here.length ? 'btn sec' : 'btn', style:'width:100%', onclick: () => { skState.pick = typed; render(); }}, found.length || here.length ? `Это другой ребёнок — создать «${typed}»` : `＋ Создать нового: «${typed}»`));
+    else {
+      const dfi = el('input',{type:'file', multiple:'', accept:'image/*,.pdf,.doc,.docx,.xls,.xlsx', style:'display:none'});
+      const make = async files => { const id = await addStudent(typed, g, true); if (!id) return; let ok = 0;
+        if (typeof id === 'number') { if (files.length) { for (const f of files.slice(0, 10)) { try { const d = await fileData(f); if (await api('sfile_upload', {sid: id, ...d, note:'консультация'})) ok++; } catch (e) { toast(String(e.message || e)); } } } else await api('student_diag_none', { id, reason: 'не проходил' }); }
+        skState.q = ''; skState.pick = null; await reload(ok ? `«${typed}» добавлен, диагностика загружена` : `«${typed}» добавлен в «${g}»`); };
+      dfi.addEventListener('change', () => { if (dfi.files.length) make([...dfi.files]); });
+      nb.append(el('b',null, `«${typed}» → «${g}». Есть входная диагностика?`),
+        el('div',{class:'hdr', style:'margin-top:8px'}, el('button',{class:'btn', style:'flex:1', onclick: () => dfi.click()}, '📎 Да — прикрепить фото/файл'), el('button',{class:'btn sec', style:'flex:1', onclick: () => make([])}, 'Нет диагностики'), dfi),
+        el('p',{class:'small muted', style:'margin:6px 0 0'}, 'Диагностику видят только сотрудники, родитель её не видит.'));
+    }
+    list.append(nb);
+  }
+  c.append(list, el('div',{style:'margin-top:10px;text-align:right'}, el('button',{class:'btn sec sm', onclick: () => { skState.bulk = true; render(); }}, '📋 Добавить списком (вставить много имён)')));
+  return c;
+}
+function bulkBox(c, g) {
+  const nb = el('div',{class:'bk', style:'background:#fff'});
+  nb.append(el('div',{class:'hdr'}, el('b',null, `Список в «${g}»`), el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { skState.bulk = false; skState.preview = null; render(); }}, '← Назад')));
+  {
     const ta = el('textarea',{class:'in', rows:5, placeholder:'Каждый ученик с новой строки — имя и фамилия:\nАйдана Сериккызы\nАрсен Болатов'});
     if (skState.bulkText) ta.value = skState.bulkText; ta.addEventListener('input', () => { skState.bulkText = ta.value; skState.preview = null; });
     nb.append(ta, el('div',{class:'hdr'}, el('button',{class:'btn sec', onclick: () => {
@@ -2009,11 +2011,14 @@ function groupKidsCard() {
 function dupCard() {
   if (!can('students_manage')) return null;
   const st = S.students || [], pairs = [];
-  for (let i = 0; i < st.length; i++) for (let j = i + 1; j < st.length; j++) { const a = st[i], b = st[j]; if (normQ(a.name) === normQ(b.name) || nameSim(a.name, b.name) >= 0.84) {
+  const grOk = (a, b) => { const x = gGrade(a.group), y = gGrade(b.group); return !x || !y || x === y; };
+  for (let i = 0; i < st.length; i++) for (let j = i + 1; j < st.length; j++) { const a = st[i], b = st[j]; if (normQ(a.name) === normQ(b.name) || (grOk(a, b) && nameSim(a.name, b.name) >= 0.84)) {
     const score = x => parentsOf(x.id).length * 10 + nameTok(x.name).length + (hasDiag(x) ? 1 : 0);
     const [keep, drop] = score(a) >= score(b) ? [a, b] : [b, a];
     const grp = freeGrp(keep.group) && !freeGrp(drop.group) ? drop.group : keep.group;
     pairs.push({ keep, drop, grp }); } }
+  { const seen = new Set(); const sc = p => (normQ(p.keep.name) === normQ(p.drop.name) ? 2 : 0) + (gGrade(p.keep.group) === gGrade(p.drop.group) ? 1 : 0);
+    pairs.sort((x, y) => sc(y) - sc(x)); const out = []; for (const p of pairs) { if (seen.has(p.drop.id)) continue; seen.add(p.drop.id); out.push(p); } pairs.length = 0; pairs.push(...out); }
   if (!pairs.length) return null;
   const c = el('div',{class:'card', style:'border-color:#E8A33D'}); c.append(el('h2',null, `🔁 Похоже на дубли: ${pairs.length}`), el('p',{class:'muted small', style:'margin-top:0'}, 'Одного ребёнка завели дважды. «Объединить» оставит одну карточку — с родителем, оценками, отметками и диагностикой обеих — в указанной группе.'));
   const t = el('table'); t.append(el('tr',null, el('th',null,'Оставить'), el('th',null,'Копия (удалится)'), el('th',null,'Группа'), el('th',null,'')));
