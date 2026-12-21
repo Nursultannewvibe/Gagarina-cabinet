@@ -36,6 +36,15 @@ const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map(x => x.t
 const rnd = (n: number) => { const a = new Uint8Array(n); crypto.getRandomValues(a); return a; };
 export const tmpPass = () => { const al = "abcdefghjkmnpqrstuvwxyz23456789"; return "Z" + [...rnd(6)].map(x => al[x % al.length]).join(""); };
 const nowIso = () => new Date().toISOString();
+// журнал переводов: читаем старые группы, пишем строку на каждого, у кого группа реально меняется
+async function logMoves(D: D1Database, M: Acc, sids: number[], to: string, via: string) {
+  if (!sids.length) return;
+  try {
+    const rows = (await D.prepare(`SELECT id, grp FROM students WHERE id IN (${sids.map(() => "?").join(",")})`).bind(...sids).all()).results as any[];
+    const ch = rows.filter(r => r.grp !== to); if (!ch.length) return;
+    await D.batch(ch.map(r => D.prepare("INSERT INTO student_moves (student_id, from_grp, to_grp, by_id, by_name, via, at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(r.id, r.grp, to, M.id, M.name, via, nowIso())));
+  } catch (e) { console.log("logMoves failed", String(e)); }
+}
 const today = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10); // Алматы UTC+5
 
 async function hashPass(pass: string, saltHex: string) {
@@ -147,6 +156,7 @@ export async function state(D: D1Database, me: Acc | null) {
     out.churn = (await D.prepare("SELECT id, name, grp AS 'group', left_at, left_reason, left_zone, left_called FROM students WHERE archived = 1 AND left_at IS NOT NULL ORDER BY left_at DESC").all()).results;
   }
   if (can(me, "students_manage")) {
+    try { out.moves = (await D.prepare("SELECT m.student_id, s.name, m.from_grp, m.to_grp, m.by_name, m.via, m.at FROM student_moves m LEFT JOIN students s ON s.id = m.student_id ORDER BY m.id DESC LIMIT 40").all()).results; } catch { out.moves = []; }
     out.archived = (await D.prepare("SELECT s.id, s.name, s.grp AS 'group', s.left_at, s.left_reason, (SELECT COUNT(*) FROM parent_kids pk WHERE pk.student_id = s.id) AS parents FROM students s WHERE s.archived = 1 ORDER BY s.left_at DESC").all()).results;
   }
   if (can(me, "parents_manage")) {
@@ -385,6 +395,13 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       need(can(M, "students_manage"), "Нет права менять группы");
       const grp = String(a.group || "").trim().replace(/\s+/g, " ").slice(0, 80); need(grp.length >= 2, "Укажите группу");
       const sids = (Array.isArray(a.sids) ? a.sids : []).map(Number).filter(Number.isInteger).slice(0, 200); need(sids.length, "Выберите учеников");
+      const gr = (x: string) => (String(x).match(/\d+/) || [""])[0], free = (x: string) => /распредел/i.test(x) || x === "Без группы";
+      if (!a.force && gr(grp)) {
+        const rows = (await D.prepare(`SELECT name, grp FROM students WHERE id IN (${sids.map(() => "?").join(",")})`).bind(...sids).all()).results as any[];
+        const bad = rows.filter(r => gr(r.grp) && gr(r.grp) !== gr(grp) && !free(r.grp));
+        if (bad.length) fail(400, `Это другой класс: ${bad.map(r => `${r.name} (${r.grp})`).join(", ")} — в «${grp}» не переводим`);
+      }
+      await logMoves(D, M, sids, grp, String(a.via || "перевод").slice(0, 40));
       await D.batch(sids.map((id: number) => D.prepare("UPDATE students SET grp = ? WHERE id = ? AND archived = 0").bind(grp, id)));
       return { ok: true, moved: sids.length };
     }
@@ -478,7 +495,7 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
         const dup = await findByName(D, name, a.id || 0);
         if (dup) return { ok: false, dup: { id: dup.id, group: dup.grp, archived: !!dup.archived } };
       }
-      if (a.id) await D.prepare("UPDATE students SET name = ?, grp = ? WHERE id = ?").bind(name, grp, a.id).run();
+      if (a.id) { await logMoves(D, M, [Number(a.id)], grp, "карточка"); await D.prepare("UPDATE students SET name = ?, grp = ? WHERE id = ?").bind(name, grp, a.id).run(); }
       else { const r = await D.prepare("INSERT INTO students (name, grp, added_at) VALUES (?, ?, ?)").bind(name, grp, nowIso()).run(); return { ok: true, id: r.meta.last_row_id }; }
       return { ok: true, id: a.id };
     }
@@ -522,6 +539,7 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
         ok.push(sid);
       }
       need(ok.length, "Эти дети уже в других группах — перевести может администратор");
+      await logMoves(D, M, ok, grp, "урок");
       await D.batch(ok.flatMap(sid => [D.prepare("UPDATE students SET grp = ? WHERE id = ?").bind(grp, sid), D.prepare("DELETE FROM lesson_abs WHERE lesson_id = ? AND student_id = ?").bind(id, sid), D.prepare("INSERT OR IGNORE INTO lesson_att (lesson_id, student_id) VALUES (?, ?)").bind(id, sid)]));
       if (!b.grp) { b.grp = grp; await D.prepare("UPDATE schedule SET data = ?, updated = datetime('now') WHERE key = 'grid'").bind(JSON.stringify(grid)).run(); }
       return { ok: true, group: grp, moved: ok.length, skipped: sids.length - ok.length, id };
