@@ -759,6 +759,7 @@ function studentsTab() {
   const W = el('div'); const all = S.students || [], arch = S.archived || [];
   W.append(groupKidsCard());
   { const dd = dupCard(); if (dd) W.append(dd); }
+  { const mv = movesCard(); if (mv) W.append(mv); }
   W.append(groupsCard(all));
   // список
   const gs = groups(); const cnt = g => all.filter(s => s.group === g).length;
@@ -1487,7 +1488,7 @@ function parseGrid(sheets) {
   return ok;
 }
 const gGrade = s => (String(s).match(/\d+/) || [''])[0];
-const gShift = s => { const n = KZN(s); return /тан|утр/.test(n) ? 'am' : /тус|обед|кейин|вечер/.test(n) ? 'pm' : ''; };
+const gShift = s => { const n = KZN(s); if (/тан|утр/.test(n)) return 'am'; if (/тус|обед|кейин|вечер/.test(n)) return 'pm'; const m = String(s).match(/^\s*\d+\s*[\\/-]\s*([12])/); return m ? (m[1] === '1' ? 'am' : 'pm') : ''; };
 const gRu = s => /(^|[^а-я])(ро|орыс|рус)/.test(KZN(s));
 function suggestGroups(blocks) {
   const gs = groups().filter(g => normQ(g) !== 'без группы'); const used = new Set(blocks.map(b => b.grp).filter(Boolean));
@@ -1935,10 +1936,13 @@ let skState = { g: '', src: null, q: '', sel: new Set(), bulk: false, preview: n
 async function moveKids(sids, g) { if (!g) return toast('Выберите группу'); const r = await api('students_move', { sids, group: g }); if (r) { skState.sel = new Set(); skState.q = ''; skState.pick = null; await reload(sids.length === 1 ? `Добавлен в «${g}»` : `Переведено в «${g}»: ${r.moved}`); } }
 function groupKidsCard() {
   const c = el('div',{class:'card'}); const gs = groups();
-  if (!skState.g || (!gs.includes(skState.g) && !skState.newGrp)) skState.g = gs.find(g => !freeGrp(g)) || gs[0] || '';
+  if (skState.g && !gs.includes(skState.g) && !skState.newGrp) skState.g = '';
+  if (DEMO && !skState.g && gs.includes('Демо-группа')) skState.g = 'Демо-группа';
   const gsel = el('select',{class:'in', style:'width:auto;margin:0;font-weight:600;font-size:16px', onchange: e => { if (e.target.value === '__new') { skState.newGrp = true; skState.g = ''; } else { skState.newGrp = false; skState.g = e.target.value; } skState.q = ''; skState.pick = null; skState.preview = null; render(); }},
+    el('option',{value:'', selected: !skState.g && !skState.newGrp ? '' : null, disabled:''}, '— выберите группу —'),
     ...gs.map(g => el('option',{value:g, selected: g === skState.g && !skState.newGrp ? '' : null}, `${g} (${kidsOfGrp(g).length})`)), el('option',{value:'__new', selected: skState.newGrp ? '' : null}, '＋ Новая группа…'));
   c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, 'Ученики группы'), gsel));
+  if (!skState.g && !skState.newGrp) { c.append(el('p',{class:'muted', style:'margin:10px 0 0'}, 'Сначала выберите группу — в неё и будут добавляться дети.')); return c; }
   if (skState.newGrp) { const ng = inp({type:'text', value: skState.g, placeholder:'Название новой группы, например 3-1 утро', style:'flex:1;min-width:220px;margin:0'}); ng.addEventListener('change', () => { skState.g = ng.value.trim(); render(); }); c.append(el('div',{class:'hdr', style:'margin-top:8px'}, ng, el('button',{class:'btn sec'}, 'Готово'))); }
   const g = skState.g; if (!g) return c;
   const gr = gGrade(g), backTo = s => { const f = gs.find(x => freeGrp(x) && x !== 'Без группы' && gGrade(x) === gGrade(s.group === g ? g : s.group)); return f || 'Без группы'; };
@@ -1952,8 +1956,13 @@ function groupKidsCard() {
   c.append(el('div',{style:'margin-top:4px'}, q));
   const typed = skState.q.trim().replace(/\s+/g, ' ');
   const sameGr = s => gr && gGrade(s.group) === gr;
-  const rowOf = s => el('div',{class:'addrow'}, el('div',null, el('b',null, s.name), el('div',{class:'small muted'}, (freeGrp(s.group) ? 'ждёт группу · ' : 'сейчас в ') + s.group + (parentsOf(s.id).length ? ' · есть родитель' : ''))),
-    el('button',{class:'btn', onclick: () => moveKids([s.id], g)}, freeGrp(s.group) ? '＋ Сюда' : '⇢ Перевести сюда'));
+  const rowOf = s => { const other = gr && gGrade(s.group) && gGrade(s.group) !== gr && !freeGrp(s.group);
+    const info = el('div',null, el('b',null, s.name), el('div',{class:'small muted'}, (freeGrp(s.group) ? 'ждёт группу · ' : 'сейчас в ') + s.group + (parentsOf(s.id).length ? ' · есть родитель' : '')));
+    if (other) return el('div',{class:'addrow', style:'opacity:.6'}, info, el('span',{class:'small muted', style:'white-space:nowrap'}, 'другой класс'));
+    if (freeGrp(s.group)) return el('div',{class:'addrow'}, info, el('button',{class:'btn', onclick: () => moveKids([s.id], g)}, '＋ Сюда'));
+    const bt = el('button',{class:'btn sec'}, '⇢ Перевести сюда');
+    bt.onclick = () => { if (bt.dataset.sure) return moveKids([s.id], g); bt.dataset.sure = '1'; bt.className = 'btn'; bt.style.background = '#E8A33D'; bt.textContent = `Убрать из «${s.group}»? Ещё раз`; setTimeout(() => { if (bt.isConnected && bt.dataset.sure) { delete bt.dataset.sure; bt.className = 'btn sec'; bt.style.background = ''; bt.textContent = '⇢ Перевести сюда'; } }, 4000); };
+    return el('div',{class:'addrow'}, info, bt); };
   const list = el('div',{class:'addlist'});
   if (!typed) {
     const pool = (S.students || []).filter(s => s.group !== g && freeGrp(s.group) && !s.paused && (!gr || sameGr(s) || s.group === 'Без группы')).sort((a, b) => a.name.localeCompare(b.name));
@@ -2007,6 +2016,13 @@ function bulkBox(c, g) {
   }
   c.append(nb);
   return c;
+}
+function movesCard() {
+  const m = S.moves || []; if (!m.length) return null;
+  const d = el('details',{class:'card'}); d.append(el('summary',{style:'cursor:pointer;font-weight:700'}, `🕘 История переводов (последние ${m.length})`));
+  const t = el('table'); t.append(el('tr',null, el('th',null,'Когда'), el('th',null,'Ученик'), el('th',null,'Откуда → куда'), el('th',null,'Кто')));
+  m.forEach(x => t.append(el('tr',null, el('td',{class:'small', style:'white-space:nowrap'}, fmtD(String(x.at).slice(0,10)) + ' ' + String(x.at).slice(11,16)), el('td',null, x.name || '—'), el('td',{class:'small'}, `${x.from_grp || '—'} → ${x.to_grp}`), el('td',{class:'small'}, `${x.by_name || '—'}${x.via ? ' · ' + x.via : ''}`))));
+  d.append(el('div',{class:'tw', style:'margin-top:8px'}, t)); return d;
 }
 function dupCard() {
   if (!can('students_manage')) return null;
