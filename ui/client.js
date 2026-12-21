@@ -6,7 +6,8 @@ const SNAME = {math:'Математика',sandyq:'Сандық сипаттам
 const MONN = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const MON = k => MONN[+k.slice(5,7)-1] + (k.slice(0,4) !== String(new Date().getFullYear()) ? ' ' + k.slice(0,4) : '');
 const ROLE = {admin:'Администратор', curator:'Куратор', teacher:'Учитель', parent:'Родитель'};
-const CTYPE = {praise:['Похвала','p-ok',''], work:['Над чем работать','p-warn','t-work'], hw:['Домашнее задание','p-g','t-hw'], beh:['Поведение / посещаемость','p-bad','t-beh']};
+const CT_PICK = () => Object.entries(CTYPE).filter(([k]) => k !== 'note');
+const CTYPE = {note:['Сабақтан · С урока','p-g','t-hw'], praise:['Похвала','p-ok',''], work:['Над чем работать','p-warn','t-work'], hw:['Домашнее задание','p-g','t-hw'], beh:['Поведение / посещаемость','p-bad','t-beh']};
 const TPL = {
   praise:['Хорошо поработал(а) на уроке, видно старание.','Результат вырос — спасибо за домашнюю работу.','Активно отвечает, помогает другим.'],
   work:['Нужно закрепить тему: ','Есть пробел в базовой теме, дома 15 минут в день на: ','Ошибки из-за невнимательности — проверять ответ перед сдачей.'],
@@ -312,7 +313,7 @@ function teacherView(embedded) {
   if (!embedded) w.append(el('h1',null, S.me.name), el('p',{class:'muted'}, can('all_subjects') ? 'Все предметы' : 'Ваши предметы: ' + (S.me.subj.map(k => SNAME[k]).join(', ') || 'не назначены — обратитесь к администратору')));
   if (!gs.length) { w.append(el('div',{class:'card muted'},'Учеников пока нет. Администратор добавляет их во вкладке «Ученики».')); return w; }
   // Экран учителя: 4 простые вкладки, внутри — подразделы (функции те же, просто сгруппированы)
-  const ALL = [...(embedded ? [] : [...(DEMO ? [] : [['today','🗓 Моё расписание','lessons_write']]), ['cards','🧑‍🎓 Карточки учеников','students_view'], ['sched','🏫 Расписание центра',null]]), ['qtest','📷 Тест по вопросам','qtests_write'], ['test','🧮 Баллы за месяц','scores_edit'], ['group','📊 Сводка группы',null], ['comments','💬 Комментарии','comments_write'], ['lessons','📚 Пройденные темы','lessons_write']].filter(x => !x[2] || can(x[2]));
+  const ALL = [...(embedded ? [] : [...(DEMO ? [] : [['today','📒 Журнал','lessons_write']]), ['cards','🧑‍🎓 Карточки учеников','students_view'], ['sched','🏫 Расписание центра',null]]), ['qtest','📷 Тест по вопросам','qtests_write'], ['test','🧮 Баллы за месяц','scores_edit'], ['group','📊 Сводка группы',null], ['comments','💬 Комментарии','comments_write'], ['lessons','📚 Пройденные темы','lessons_write']].filter(x => !x[2] || can(x[2]));
   if (!ALL.some(x => x[0] === tState.tab)) tState.tab = ALL[0][0];
   const top = TEACHER_TOP.filter(([k]) => ALL.some(x => TAB_PARENT[x[0]] === k));
   const cur = TAB_PARENT[tState.tab]; tState.last = tState.last || {};
@@ -328,7 +329,7 @@ function teacherView(embedded) {
   const view = ({test: testEntry, qtest: qtestTab, lessons: lessonsTab, comments: commentDesk, group: groupStats})[tState.tab](kids);
   w.append(view); return w;
 }
-const TEACHER_TOP = [['today','🗓 Расписание'], ['tests','📝 Тесты'], ['kids','👥 Ученики'], ['more','⋯ Ещё']];
+const TEACHER_TOP = [['today','📒 Журнал'], ['tests','📝 Тесты'], ['kids','👥 Ученики'], ['more','⋯ Ещё']];
 const TAB_PARENT = { today:'today', qtest:'tests', test:'tests', cards:'kids', group:'kids', comments:'kids', lessons:'more', sched:'more' };
 const SUB_TOP_LABEL = { '📷 Тест по вопросам':'📝 Тесты', '🧮 Баллы за месяц':'📝 Тесты', '📊 Сводка группы':'👥 Ученики', '💬 Комментарии':'👥 Ученики', '📚 Пройденные темы':'⋯ Ещё', '🏫 Расписание центра':'⋯ Ещё' };
 
@@ -381,7 +382,7 @@ function commentDesk(kids) {
     const ts = el('div',{class:'seg', style:'flex-wrap:wrap'}), vs = el('div',{class:'seg'});
     const ta = el('textarea',{class:'in', placeholder:'Что увидит родитель. Коротко и по делу: что получилось, над чем работаем, что сделать дома.'});
     const chips = el('div',{class:'chips'});
-    const drawT = () => { ts.replaceChildren(); Object.entries(CTYPE).forEach(([k,[l]]) => ts.append(el('button',{class: k === type ? 'on' : '', onclick: () => { type = k; drawT(); }}, l))); chips.replaceChildren(el('span',{class:'muted small'},'Шаблоны: '), ...TPL[type].map(x => el('button',{onclick: () => { ta.value = x + (x.endsWith(' ') && s.weak[0] ? s.weak[0].topic + '.' : ''); ta.focus(); }}, x.length > 40 ? x.slice(0,40)+'…' : x))); };
+    const drawT = () => { ts.replaceChildren(); CT_PICK().forEach(([k,[l]]) => ts.append(el('button',{class: k === type ? 'on' : '', onclick: () => { type = k; drawT(); }}, l))); chips.replaceChildren(el('span',{class:'muted small'},'Шаблоны: '), ...TPL[type].map(x => el('button',{onclick: () => { ta.value = x + (x.endsWith(' ') && s.weak[0] ? s.weak[0].topic + '.' : ''); ta.focus(); }}, x.length > 40 ? x.slice(0,40)+'…' : x))); };
     const drawV = () => { vs.replaceChildren(el('button',{class: vis === 'parent' ? 'on' : '', onclick: () => { vis = 'parent'; drawV(); }}, '👨‍👩‍👧 Видит родитель'), el('button',{class: vis === 'internal' ? 'on' : '', onclick: () => { vis = 'internal'; drawV(); }}, '🔒 Только для центра')); };
     drawT(); drawV();
     f.append(ts, chips, ta, el('div',{class:'hdr', style:'margin-top:8px'}, vs, el('button',{class:'btn', style:'margin-left:auto', onclick: async () => {
@@ -560,7 +561,7 @@ function adminView() {
   [['Учеников', St.length, `${groups().length} групп`], [`Заполнено · ${m ? MON(m).toLowerCase() : ''}`, St.length && m ? Math.round(fillN/(St.length*6)*100) + '%' : '—', `${fillN} из ${St.length*6} оценок`], ['Родители в системе', (S.parents||[]).length, `заходили: ${(S.parents||[]).filter(p=>p.last_login).length} · детей без родителя: ${noParent.length}`], ['Комментарии за месяц', S.comments.filter(c => c.date >= mStart).length, `без комментария: ${St.filter(s => !S.comments.some(c => c.student_id === s.id && c.date >= mStart)).length} детей`], ['В зоне риска', risk.length, 'упали на 100+ или ниже 600']].forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
   if (can('reports_view')) w.append(k);
   const tabs = el('div',{class:'tabs'});
-  const T = [['today','🗓 Уроки по расписанию', !DEMO && (can('lessons_write') || can('reports_view'))],['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['sched','🗓 Расписание', true],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
+  const T = [['today','📒 Журнал', !DEMO && (can('lessons_write') || can('reports_view'))],['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['sched','🗓 Расписание', true],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
   if (!T.some(x => x[0] === aState.tab)) aState.tab = T[0][0];
   T.forEach(([kk,l]) => tabs.append(el('button',{class: aState.tab === kk ? 'on' : '', onclick: () => { if (kk === 'cards') cState.view = 'list'; aState.tab = kk; render(); }}, l)));
   w.append(tabs);
@@ -949,7 +950,7 @@ function cardDash(s) {
   // комментарии
   const c = el('div',{class:'card'}); c.append(el('h2',null,'Комментарии'));
   if (can('comments_write')) {
-    const ty = el('select',{class:'in'}); Object.entries(CTYPE).forEach(([k, [l]]) => ty.append(el('option',{value:k}, l)));
+    const ty = el('select',{class:'in'}); CT_PICK().forEach(([k, [l]]) => ty.append(el('option',{value:k}, l)));
     const vs = el('select',{class:'in'}); vs.append(el('option',{value:'parent'},'видит родитель'), el('option',{value:'internal'},'🔒 только для центра'));
     const ta = el('textarea',{class:'in', rows:3, placeholder:'Комментарий об ученике'});
     c.append(ta, el('div',{class:'hdr'}, ty, vs, el('button',{class:'btn', style:'margin-left:auto', onclick: async () => { if (await api('comment_add', {sid: s.id, type: ty.value, vis: vs.value, text: ta.value})) await reload('Комментарий сохранён'); }}, 'Сохранить')));
@@ -1514,7 +1515,7 @@ const slotLessonOf = (sl, date) => (S.lessons || []).find(l => l.date === date &
 const attOf = (l, sid) => !l ? null : l.sids.includes(sid) ? 'p' : (S.abs || []).some(a => a.lesson_id === l.id && a.student_id === sid) ? 'a' : null;
 const kidsOfGrp = g => (S.students || []).filter(s => s.group === g && !s.paused).sort((a, b) => a.name.localeCompare(b.name));
 
-let dState = { date: today, all: null, open: null, cmt: null, view: 'day', slot: null };
+let dState = { date: today, all: null, open: null, cmt: null, view: 'journal', slot: null };
 async function markAtt(sl, date, sids, status) {
   const r = await api('att_mark', { date, subj: sl.subj, group: sl.b.grp, time: sl.t, sids, status });
   if (!r) return;
@@ -1548,8 +1549,10 @@ function todayTab() {
   if (dState.open) { const l = (S.lessons || []).find(x => x.id === dState.open); if (l) return lessonPage(l); dState.open = null; }
   if (dState.slot) { const sl = slotsOn(dState.slot.date).find(x => x.b.id === dState.slot.bid && x.t === dState.slot.t); if (sl) return slotPage(sl, dState.slot.date); dState.slot = null; }
   if (!gridBlocks().length) { W.append(el('div',{class:'card'}, el('h2',null,'Расписание'), el('p',{class:'muted'}, 'Расписание ещё не загружено. ' + (can('students_manage') || can('settings_manage') ? 'Загрузите Excel во вкладке «🗓 Расписание».' : 'Его загружает администратор.')))); return W; }
+  if (dState.view === 'journal') return journalTab();
   const mineOnly = dState.all == null ? !(S.me.owner || ADMIN_PERMS.some(can)) : !dState.all;
   const date = dState.date, week = dState.view === 'week';
+  W.append(el('button',{class:'btn sec sm', style:'margin-bottom:10px', onclick: () => { dState.view = 'journal'; render(); }}, '← 📒 Журнал'));
   const pick = list => mineOnly ? list.filter(slotMine) : list;
   const mon = addDays(date, 1 - dowOf(date));
   const nav = el('div',{class:'hdr daynav'},
@@ -1582,7 +1585,7 @@ function weekGrid(mon, pick) {
 }
 function slotPage(sl, date) {
   const W = el('div'); const back = () => { dState.slot = null; render(); };
-  W.append(el('div',{class:'hdr', style:'margin-bottom:10px'}, el('button',{class:'btn sec sm', onclick: back}, '← К расписанию')));
+  W.append(el('div',{class:'hdr', style:'margin-bottom:10px'}, el('button',{class:'btn sec sm', onclick: back}, '← 📒 Журнал')));
   W.append(slotCard(sl, date, { page: true }));
   if (date > today) W.append(el('p',{class:'muted small'}, 'Тема, оценки и комментарии откроются в день урока.'));
   return W;
@@ -1619,7 +1622,7 @@ function slotCard(sl, date, opts = {}) {
 }
 function lessonPage(l) {
   const W = el('div'); const kids = kidsOfGrp(l.grp); const back = () => { dState.open = null; dState.cmt = null; render(); };
-  W.append(el('div',{class:'hdr', style:'margin-bottom:10px'}, el('button',{class:'btn sec sm', onclick: back}, '← К расписанию'), el('span',{class:'muted'}, `${DAYL[dowOf(l.date)]}, ${fmtD(l.date)}${l.time ? ' · ' + l.time : ''} · ${l.grp} · ${SNAME[l.subj]}`)));
+  W.append(el('div',{class:'hdr', style:'margin-bottom:10px'}, el('button',{class:'btn sec sm', onclick: back}, '← 📒 Журнал'), el('span',{class:'muted'}, `${DAYL[dowOf(l.date)]}, ${fmtD(l.date)}${l.time ? ' · ' + l.time : ''} · ${l.grp} · ${SNAME[l.subj]}`)));
   const sl = l.time ? slotsOn(l.date).find(x => x.b.grp === l.grp && x.subj === l.subj && x.t === l.time) : null;
   if (sl) W.append(slotCard(sl, l.date, { page: true, title: '1. Кто на уроке' }));
   const ok = canMark(l.subj);
@@ -1640,7 +1643,7 @@ function lessonPage(l) {
     row.append(el('div',{class:'hdr'}, el('b',null, s.name), can('comments_write') ? el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { dState.cmt = dState.cmt === s.id ? null : s.id; render(); }}, dState.cmt === s.id ? 'Скрыть' : '💬 Написать') : null));
     mine.forEach(c => row.append(commentEl(c, false)));
     if (dState.cmt === s.id) {
-      const ty = el('select',{class:'in', style:'width:auto'}); Object.entries(CTYPE).forEach(([k, v]) => ty.append(el('option',{value:k}, v[0])));
+      const ty = el('select',{class:'in', style:'width:auto'}); CT_PICK().forEach(([k, v]) => ty.append(el('option',{value:k}, v[0])));
       const vs = el('select',{class:'in', style:'width:auto'}, el('option',{value:'parent'},'Родителю'), el('option',{value:'internal'},'Внутренний'));
       const tx = el('textarea',{class:'in', rows:3, placeholder:'Что было на уроке, что получилось, над чем поработать дома…'});
       row.append(el('div',{class:'hdr'}, ty, vs), tx, el('div',{class:'hdr'}, el('button',{class:'btn', style:'margin-left:auto', onclick: async () => {
@@ -2041,6 +2044,115 @@ function dupCard() {
   pairs.forEach(p => t.append(el('tr',null, el('td',null, p.keep.name, el('div',{class:'small muted'}, `${p.keep.group}${parentsOf(p.keep.id).length ? ' · есть родитель' : ''}`)), el('td',null, p.drop.name, el('div',{class:'small muted'}, `${p.drop.group}${parentsOf(p.drop.id).length ? ' · есть родитель' : ''}`)),
     el('td',{class:'small'}, p.grp), el('td',null, el('button',{class:'btn sm', onclick: async () => { if (await api('student_merge', { from: p.drop.id, into: p.keep.id, group: p.grp })) await reload(`Объединено: ${p.keep.name} → ${p.grp}`); }}, 'Объединить')))));
   c.append(el('div',{class:'tw'}, t)); return c;
+}
+
+// ================= ЖУРНАЛ — главный экран учителя (по образцу журнала Қыдырәлі) =================
+const DAYK = ['', 'Дүйсенбі', 'Сейсенбі', 'Сәрсенбі', 'Бейсенбі', 'Жұма', 'Сенбі', 'Жексенбі'];
+let jState = { key: null, add: false, msg: false, saved: '' };
+const jKey = sl => sl.b.id + '|' + sl.t;
+const markOf = (l, sid) => l ? (S.marks || []).find(m => m.lesson_id === l.id && m.student_id === sid) || {} : {};
+const noteOf = (l, sid) => l ? (S.comments || []).find(c => c.lesson_id === l.id && c.student_id === sid && c.type === 'note' && c.author_id === S.me.id) : null;
+function jSaved(t) { jState.saved = t; const x = document.querySelector('.jsaved'); if (x) x.textContent = t; }
+// урок в базе создаётся при первом действии; все неотмеченные дети считаются пришедшими (снять — галочка «Келмеді»)
+async function jLesson(sl, date) {
+  let l = slotLessonOf(sl, date);
+  if (!l) {
+    const r = await api('slot_lesson', { date, subj: sl.subj, group: sl.b.grp, time: sl.t }); if (!r) return null;
+    l = { id: r.id, date, subj: sl.subj, grp: sl.b.grp, time: sl.t, topic: '', hw: '', vis: true, sids: [], author_id: S.me.id }; (S.lessons = S.lessons || []).unshift(l);
+  }
+  const un = kidsOfGrp(sl.b.grp).filter(s => !attOf(l, s.id)).map(s => s.id);
+  if (un.length && await api('att_mark', { date, subj: sl.subj, group: sl.b.grp, time: sl.t, sids: un, status: 'p' })) l.sids.push(...un);
+  return l;
+}
+function journalTab() {
+  const W = el('div',{class:'journal'}), date = dState.date, ro = date > today;
+  const admin = S.me.owner || ADMIN_PERMS.some(can);
+  const all = slotsOn(date).filter(sl => sl.subj && sl.b.grp), mineAll = all.filter(slotMine);
+  const showAll = dState.all == null ? (admin && !mineAll.length) : dState.all;
+  const list = showAll ? all : mineAll;
+  if (!list.some(sl => jKey(sl) === jState.key)) { const now = new Date().toTimeString().slice(0, 5); const cur = date === today ? list.find(sl => sl.t.split('–')[1] > now) : null; jState.key = (cur || list[0]) ? jKey(cur || list[0]) : null; }
+  const sl = list.find(x => jKey(x) === jState.key);
+  // 1. уроки дня
+  const day = el('div',{class:'card'});
+  day.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, `${date === today ? 'Бүгінгі сабақтарым / Мои уроки сегодня' : 'Сабақтар / Уроки'} · ${DAYK[dowOf(date)]}, ${fmtD(date)}`),
+    admin || all.length > mineAll.length ? el('div',{class:'seg', style:'margin-left:auto'}, el('button',{class: showAll ? '' : 'on', onclick: () => { dState.all = false; render(); }}, 'Менікі / Мои'), el('button',{class: showAll ? 'on' : '', onclick: () => { dState.all = true; render(); }}, 'Барлығы / Все')) : null));
+  const chips = el('div',{class:'jchips'});
+  list.forEach(x => { const l = slotLessonOf(x, date), kids = kidsOfGrp(x.b.grp), done = l && kids.length && kids.every(s => attOf(l, s.id));
+    chips.append(el('button',{class:'jchip' + (jKey(x) === jState.key ? ' on' : ''), style:`--c:${({ math:'#2F7FD0', eng:'#E08A1E', kaz:'#3E9B4F', rus:'#7C4DDB', nat:'#1F9C8A', sandyq:'#B08F00' })[x.subj] || '#8F8F8F'}`, onclick: () => { jState.key = jKey(x); jState.add = false; jState.msg = false; render(); }},
+      el('b',null, `${x.t} · ${x.b.grp}`), el('span',{class:'small muted'}, `${SNAME[x.subj]}${showAll ? ' · ' + (x.acc ? x.acc.name : x.teacher || '') : ''} · ${ro ? kids.length + ' оқушы' : done ? '✓ белгіленді / отмечен' : 'белгіленбеді / не отмечен'}`))); });
+  if (!list.length) chips.append(el('p',{class:'muted', style:'margin:0'}, all.length && !showAll ? 'Бұл күні сіздің сабағыңыз жоқ / В этот день ваших уроков нет — нажмите «Барлығы / Все».' : 'Бұл күні сабақ жоқ / В этот день уроков нет.'));
+  day.append(chips, el('div',{class:'hdr', style:'margin-top:10px'},
+    el('button',{class:'btn sec sm', onclick: () => { dState.date = addDays(date, -1); jState.key = null; render(); }}, '‹ Кеше / Вчера'),
+    date !== today ? el('button',{class:'btn sec sm', onclick: () => { dState.date = today; jState.key = null; render(); }}, 'Бүгін / Сегодня') : null,
+    el('button',{class:'btn sec sm', onclick: () => { dState.date = addDays(date, 1); jState.key = null; render(); }}, 'Ертең / Завтра ›'),
+    el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { dState.view = 'week'; render(); }}, '🗓 Апта кестесі / Расписание недели')));
+  W.append(day);
+  if (!sl) return W;
+  const grp = sl.b.grp, kids = kidsOfGrp(grp), l = slotLessonOf(sl, date), ok = canMark(sl.subj) && !ro;
+  // 2. домашка с прошлого урока
+  const prev = (S.lessons || []).filter(x => x.grp === grp && x.subj === sl.subj && x.date < date && (x.hw || '').trim()).sort((a, b) => b.date.localeCompare(a.date))[0];
+  W.append(el('div',{class:'card jprev'}, el('b',null, 'Тексерілетін үй тапсырмасы / Проверить домашку'),
+    prev ? el('span',{class:'muted small'}, ` (${fmtD(prev.date)} күнгі сабақтан / с урока ${fmtD(prev.date)})`) : null,
+    el('div',{style:'margin-top:4px;white-space:pre-wrap'}, prev ? prev.hw : 'Өткен сабақта үй тапсырмасы берілмеген / В прошлый раз домашку не задавали')));
+  // 3. журнал урока
+  const c = el('div',{class:'card jcard'});
+  const dIn = el('input',{type:'date', class:'in', value: date, onchange: e => { if (e.target.value) { dState.date = e.target.value; jState.key = null; render(); } }});
+  const gSel = el('select',{class:'in', onchange: e => { jState.key = e.target.value; render(); }}, ...list.map(x => el('option',{value: jKey(x), selected: jKey(x) === jState.key ? '' : null}, `${x.b.grp} · ${x.t}${list.filter(y => y.b.grp === x.b.grp).length > 1 ? ' · ' + SNAME[x.subj] : ''}`)));
+  const plt = (S.plan || []).filter(p => p.subj === sl.subj && p.grp === grp);
+  const topt = () => [...plt.filter(p => !p.done_at || (l && p.title === l.topic)).map(p => ({ v: p.title, hint: 'бағдарламадан / из программы' })), ...topicsFor(sl.subj).map(v => ({ v, hint: '' }))].filter((x, i, a) => x.v && a.findIndex(y => normQ(y.v) === normQ(x.v)) === i);
+  const saveTopic = async v => { v = String(v || '').trim(); if (!ok) return; const L = await jLesson(sl, date); if (!L || v === (L.topic || '')) return; const pl = plt.find(p => normQ(p.title) === normQ(v));
+    if (await api('lesson_upd', { id: L.id, topic: v, hw: L.hw || '', vis: true, plan_id: pl ? pl.id : null })) { L.topic = v; jSaved('✓ Тақырып сақталды / Тема сохранена'); } };
+  const tc = combo({ value: l ? l.topic || '' : '', placeholder: 'Тақырып / Тема урока', options: topt, allowNew: true, newLabel: v => `＋ «${v}»`, onPick: saveTopic, style:'width:100%' });
+  tc.input.addEventListener('change', () => saveTopic(tc.input.value)); if (!ok) tc.input.disabled = true;
+  const fl = (label, node) => el('label',{class:'jfl'}, el('span',null, label), node);
+  c.append(el('div',{class:'jform'},
+    fl('Күні / Дата', dIn), fl('Топ / Группа', gSel),
+    fl('Пән / Предмет', el('input',{class:'in', value: SNAME[sl.subj], readonly:''})),
+    fl('Мұғалім / Учитель', el('input',{class:'in', value: sl.acc ? sl.acc.name : sl.teacher || '—', readonly:''})),
+    el('label',{class:'jfl jtopic'}, el('span',null, 'Өтілген тақырып / Тема урока'), tc),
+    el('button',{class:'btn jprint', onclick: () => window.print()}, '🖨 Басып шығару / Печать')));
+  if (ro) c.append(el('p',{class:'muted small'}, 'Бұл сабақ әлі өткен жоқ — белгілеу сабақ күні ашылады / Урок ещё не прошёл — отмечать можно в день урока.'));
+  if (!canMark(sl.subj) && !ro) c.append(el('p',{class:'muted small'}, 'Бұл сіздің пәніңіз емес — тек қарауға / Это не ваш предмет — только просмотр.'));
+  // таблица
+  const tb = el('div',{class:'jt'});
+  tb.append(el('div',{class:'jr jh'}, el('span',null,'№'), el('span',null,'Оқушының аты-жөні / Ученик'), el('span',null,'Үй тапсырмасы / Домашка'), el('span',null,'Белсенділігі / Активность'), el('span',null,'Келмеді / Не был'), el('span',null,'Ескерту / Заметка')));
+  const num = (s, k, v, dis) => { const i = el('input',{class:'jsc', inputmode:'numeric', maxlength:'2', value: v ?? '', disabled: dis ? '' : null, placeholder:'–'});
+    i.addEventListener('input', () => { i.value = i.value.replace(/\D/g, '').slice(0, 2); });
+    i.addEventListener('change', async () => { const n = i.value === '' ? null : Math.max(1, Math.min(10, +i.value)); i.value = n ?? ''; const L = await jLesson(sl, date); if (!L) return;
+      if (await api('lesson_mark', { lesson_id: L.id, sid: s.id, [k]: n })) { const m = (S.marks = S.marks || []).find(x => x.lesson_id === L.id && x.student_id === s.id); if (m) m[k] = n; else S.marks.push({ lesson_id: L.id, student_id: s.id, hw: null, act: null, [k]: n }); jSaved('✓ Сақталды / Сохранено'); } });
+    return el('span',{class:'jnum'}, i, el('span',{class:'muted'}, '/10')); };
+  if (!kids.length) tb.append(el('p',{class:'muted', style:'padding:12px'}, 'Бұл топта оқушы жоқ / В группе нет учеников.'));
+  kids.forEach((s, i) => {
+    const st = attOf(l, s.id), ab = st === 'a', m = markOf(l, s.id), nt = noteOf(l, s.id);
+    const cb = el('input',{type:'checkbox', checked: ab ? '' : null, disabled: ok ? null : ''});
+    cb.addEventListener('change', async () => { const L = await jLesson(sl, date); if (!L) return; await markAtt(sl, date, [s.id], cb.checked ? 'a' : 'p'); jSaved(cb.checked ? `${s.name} — келмеді / не был` : `${s.name} — келді / был`); });
+    const note = el('input',{class:'in jnote', value: nt ? nt.text : '', placeholder:'Ата-анаға көрінеді / Видит родитель', disabled: ok ? null : ''});
+    note.addEventListener('change', async () => { const L = await jLesson(sl, date); if (!L) return; const r = await api('lesson_note', { lesson_id: L.id, sid: s.id, text: note.value });
+      if (r) { S.comments = (S.comments || []).filter(c => !(c.lesson_id === L.id && c.student_id === s.id && c.type === 'note' && c.author_id === S.me.id)); if (r.id) S.comments.unshift({ id: r.id, student_id: s.id, type: 'note', text: note.value.trim(), vis: 'parent', date, lesson_id: L.id, author_id: S.me.id, author: S.me.name, read: 0 }); jSaved('✓ Ескерту сақталды / Заметка сохранена'); } });
+    tb.append(el('div',{class:'jr' + (ab ? ' jab' : '')}, el('span',{class:'jn muted'}, i + 1), el('span',{class:'jname'}, s.name),
+      el('span',{class:'jhw'}, el('i',{class:'jl'}, 'ҮТ / ДЗ'), num(s, 'hw', m.hw, !ok || ab)), el('span',{class:'jac'}, el('i',{class:'jl'}, 'Белсенді / Актив'), num(s, 'act', m.act, !ok || ab)),
+      el('label',{class:'jabs'}, cb, el('i',{class:'jl'}, 'Келмеді / Не был')), el('span',{class:'jnt'}, note)));
+  });
+  c.append(tb);
+  if (ok) {
+    c.append(el('button',{class:'btn sec', style:'margin-top:10px', onclick: () => { jState.add = !jState.add; render(); }}, jState.add ? '✕ Жабу / Закрыть' : '＋ Тізімде жоқ оқушы келді / Пришёл ребёнок не из списка'));
+    if (jState.add) c.append(claimPanel(sl, date));
+  }
+  const hw = el('input',{class:'in', value: l ? l.hw || '' : '', placeholder:'Мысалы: 45-бет, 3–7 есептер / Например: стр. 45, №3–7', disabled: ok ? null : ''});
+  hw.addEventListener('change', async () => { const L = await jLesson(sl, date); if (!L) return; if (await api('lesson_upd', { id: L.id, topic: L.topic || '', hw: hw.value, vis: true })) { L.hw = hw.value; jSaved('✓ Үй тапсырмасы сақталды / Домашка сохранена'); } });
+  c.append(el('label',{class:'jfl', style:'margin-top:14px'}, el('span',null, 'Берілетін үй тапсырмасы — келесі сабақта шығады / Домашка — появится на следующем уроке'), hw));
+  const present = l ? kids.filter(s => attOf(l, s.id) !== 'a').length : kids.length;
+  c.append(el('div',{class:'hdr jfoot'},
+    el('span',{class:'jsaved small', style:'color:#3E7B2C'}, jState.saved || '✓ Өзі сақталады / Сохраняется само'),
+    el('span',{class:'small muted'}, `келді / пришли ${present} / ${kids.length}`),
+    l ? el('button',{class:'btn sec sm', style:'margin-left:auto', onclick: () => { dState.open = l.id; render(); scrollTo({ top: 0 }); }}, '📎 Файлдар, пікірлер / Файлы, комментарии') : null,
+    ok && l ? el('button',{class:'btn', onclick: () => { jState.msg = !jState.msg; render(); }}, '📲 Ата-аналарға WhatsApp / Родителям') : null));
+  W.append(c);
+  if (jState.msg && l && ok) W.append(lessonMsgCard(l));
+  if (can('qtests_write') || can('scores_edit')) W.append(el('div',{class:'hdr', style:'margin-top:4px'},
+    can('qtests_write') ? el('button',{class:'btn sec sm', onclick: () => goTeacher('qtest', grp)}, '📷 Тест / Тест по вопросам') : null,
+    can('scores_edit') ? el('button',{class:'btn sec sm', onclick: () => goTeacher('test', grp)}, '🧮 Айлық балл / Баллы за месяц') : null));
+  return W;
 }
 
 load();
