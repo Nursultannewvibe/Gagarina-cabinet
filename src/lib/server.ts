@@ -344,6 +344,18 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       }
       return { ok: true };
     }
+    case "lesson_note": {
+      // Ескерту в журнале: одна заметка учителя на ребёнка за урок, видна родителю
+      const l = await D.prepare("SELECT subj, date FROM lessons WHERE id = ?").bind(a.lesson_id).first<{ subj: string; date: string }>(); need(l, "Урок не найден");
+      need(can(M, "lessons_write") && canSubj(M, l!.subj), "Это не ваш предмет");
+      need(await D.prepare("SELECT 1 FROM students WHERE id = ?").bind(a.sid).first(), "Ученик не найден");
+      const text = String(a.text || "").trim().slice(0, 1000);
+      const cur = await D.prepare("SELECT id FROM comments WHERE lesson_id = ? AND student_id = ? AND author_id = ? AND type = 'note'").bind(a.lesson_id, a.sid, M.id).first<{ id: number }>();
+      if (!text) { if (cur) await D.prepare("DELETE FROM comments WHERE id = ?").bind(cur.id).run(); return { ok: true, id: null }; }
+      if (cur) { await D.prepare("UPDATE comments SET text = ?, read = 0 WHERE id = ?").bind(text, cur.id).run(); return { ok: true, id: cur.id }; }
+      const r = await D.prepare("INSERT INTO comments (student_id, author_id, type, text, vis, date, lesson_id) VALUES (?, ?, 'note', ?, 'parent', ?, ?)").bind(a.sid, M.id, text, l!.date, a.lesson_id).run();
+      return { ok: true, id: r.meta.last_row_id };
+    }
     case "file_upload": return fileUpload(D, M, a);
     case "file_del": return fileDel(D, M, a);
     case "lesson_del": { const all = !!M.owner || can(M, "staff_manage"); await D.prepare("DELETE FROM lessons WHERE id = ?" + (all ? "" : " AND author_id = ?")).bind(...(all ? [a.id] : [a.id, M.id])).run(); return { ok: true }; }

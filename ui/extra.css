@@ -93,3 +93,38 @@ table.wkme td{vertical-align:top;padding:4px}.wkb{display:flex;flex-direction:co
 .addlist .addrow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid #e5e7eb;border-radius:12px;margin-top:6px;background:#fff}
 .addlist .addrow .btn{white-space:nowrap}
 .chip .chipx{border:0;background:none;color:#999;cursor:pointer;padding:0 0 0 6px;font-size:13px}
+/* ===== Журнал учителя ===== */
+.jchips{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.jchip{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:56px;padding:8px 14px 8px 16px;border:1px solid #DDD9CF;border-left:6px solid var(--c);border-radius:12px;background:#fff;cursor:pointer;font:inherit;color:inherit;text-align:left}
+.jchip b{font-size:16px}
+.jchip.on{border-color:#1F2421;border-left-color:var(--c);box-shadow:0 0 0 1px #1F2421;background:#F6FBE6}
+.jprev{border-left:6px solid #3E9B4F}
+.jform{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.jfl{display:flex;flex-direction:column;gap:6px;flex:1 1 160px;min-width:0;font-size:13px;color:#6C6D6D}
+.jfl .in,.jfl input,.jfl select{margin:0;width:100%;box-sizing:border-box}
+.jtopic{flex:2 1 260px}
+.jt{margin-top:14px;border:1px solid #ECE9E1;border-radius:12px;overflow:hidden}
+.jr{display:grid;grid-template-columns:44px minmax(150px,1.6fr) 120px 120px 90px minmax(150px,1.4fr);align-items:center;border-top:1px solid #ECE9E1}
+.jr>*{padding:8px 10px}
+.jh{background:#EEF3DC;font-weight:700;font-size:13px;border-top:0}
+.jname{font-size:16px}
+.jnum{display:flex;align-items:center;gap:6px}
+.jsc{width:56px;height:44px;box-sizing:border-box;border:1px solid #DDD9CF;border-radius:10px;background:#F8F7F3;font:600 17px inherit;text-align:center}
+.jsc:disabled,.jnote:disabled{opacity:.5}
+.jabs{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+.jabs input{width:24px;height:24px;accent-color:#C2410C}
+.jnote{margin:0!important;height:44px}
+.jab{background:#FBF1EC;color:#8A8478}
+.jl{display:none;font-style:normal;font-size:12px;color:#6C6D6D}
+.jfoot{margin-top:14px}
+@media (max-width:720px){
+ .jr{grid-template-columns:24px 1fr 1fr 64px;row-gap:6px;padding:10px 0}.jr>*{padding:0 6px}.jh{display:none}
+ .jn{grid-row:1}.jname{grid-column:2/5;font-weight:600}.jhw{grid-column:2}.jac{grid-column:3}.jabs{grid-column:4;flex-direction:column;gap:2px;align-items:center}.jnt{grid-column:2/5}
+ .jl{display:inline}.jhw,.jac{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+}
+@media print{
+ body *{visibility:hidden}
+ .jcard, .jcard *{visibility:visible}
+ .jcard{position:absolute;left:0;top:0;width:100%;border:0}
+ .jprint,.jfoot,.journal button{display:none!important}
+}
