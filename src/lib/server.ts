@@ -344,6 +344,33 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       }
       return { ok: true };
     }
+    case "group_add": {
+      // Учитель добавляет детей в группу из расписания: свободных своего класса, из соседней группы того же класса или нового ребёнка
+      need(can(M, "lessons_write") || can(M, "students_manage"), "Нет права");
+      const grp = String(a.group || "").trim();
+      const gr0 = await D.prepare("SELECT data FROM schedule WHERE key = 'grid'").first<{ data: string }>();
+      const blocks = gr0 ? (JSON.parse(gr0.data).blocks || []) : [];
+      need(grp && blocks.some((b: any) => b.grp === grp), "Группа не найдена в расписании");
+      const gr = (x: string) => (String(x).match(/\d+/) || [""])[0], free = (x: string) => /распредел/i.test(x) || x === "Без группы";
+      if (a.name) {
+        const name = String(a.name).trim().replace(/\s+/g, " ").slice(0, 80);
+        need(name.split(" ").length >= 2, "Впишите имя и фамилию / Аты мен тегін жазыңыз");
+        const dup = await findByName(D, name, 0);
+        if (dup) return { ok: false, dup: { id: dup.id, group: dup.grp, archived: !!dup.archived } };
+        const r = await D.prepare("INSERT INTO students (name, grp, added_at) VALUES (?, ?, ?)").bind(name, grp, nowIso()).run();
+        const id = Number(r.meta.last_row_id);
+        try { await D.prepare("INSERT INTO student_moves (student_id, from_grp, to_grp, by_id, by_name, via, at) VALUES (?, NULL, ?, ?, ?, 'новый · учитель', ?)").bind(id, grp, M.id, M.name, nowIso()).run(); } catch {}
+        return { ok: true, ids: [id], created: true };
+      }
+      const sids = (Array.isArray(a.sids) ? a.sids : []).map(Number).filter(Number.isInteger).slice(0, 60); need(sids.length, "Выберите детей");
+      const rows = (await D.prepare(`SELECT id, name, grp FROM students WHERE archived = 0 AND id IN (${sids.map(() => "?").join(",")})`).bind(...sids).all()).results as any[];
+      const bad = rows.filter(r => gr(r.grp) && gr(grp) && gr(r.grp) !== gr(grp) && !free(r.grp));
+      if (bad.length) fail(400, `Басқа сынып / Другой класс: ${bad.map(r => `${r.name} (${r.grp})`).join(", ")}`);
+      const ok = rows.filter(r => r.grp !== grp).map(r => Number(r.id)); if (!ok.length) return { ok: true, ids: [] };
+      await logMoves(D, M, ok, grp, "учитель");
+      await D.batch(ok.map(id => D.prepare("UPDATE students SET grp = ? WHERE id = ?").bind(grp, id)));
+      return { ok: true, ids: ok };
+    }
     case "lesson_note": {
       // Ескерту в журнале: одна заметка учителя на ребёнка за урок, видна родителю
       const l = await D.prepare("SELECT subj, date FROM lessons WHERE id = ?").bind(a.lesson_id).first<{ subj: string; date: string }>(); need(l, "Урок не найден");
