@@ -2134,9 +2134,9 @@ function journalTab() {
       el('label',{class:'jabs'}, cb, el('i',{class:'jl'}, 'Келмеді / Не был')), el('span',{class:'jnt'}, note)));
   });
   c.append(tb);
-  if (ok) {
-    c.append(el('button',{class:'btn sec', style:'margin-top:10px', onclick: () => { jState.add = !jState.add; render(); }}, jState.add ? '✕ Жабу / Закрыть' : '＋ Тізімде жоқ оқушы келді / Пришёл ребёнок не из списка'));
-    if (jState.add) c.append(claimPanel(sl, date));
+  if (canMark(sl.subj) || can('students_manage')) {
+    c.append(el('button',{class:'btn sec', style:'margin-top:10px', onclick: () => { jState.add = !jState.add; taState = { q: '', pick: null, sure: null }; render(); }}, jState.add ? '✕ Жабу / Закрыть' : '＋ Топқа оқушы қосу / Добавить ученика в группу'));
+    if (jState.add) c.append(teacherAddPanel(sl, date));
   }
   const hw = el('input',{class:'in', value: l ? l.hw || '' : '', placeholder:'Мысалы: 45-бет, 3–7 есептер / Например: стр. 45, №3–7', disabled: ok ? null : ''});
   hw.addEventListener('change', async () => { const L = await jLesson(sl, date); if (!L) return; if (await api('lesson_upd', { id: L.id, topic: L.topic || '', hw: hw.value, vis: true })) { L.hw = hw.value; jSaved('✓ Үй тапсырмасы сақталды / Домашка сохранена'); } });
@@ -2153,6 +2153,43 @@ function journalTab() {
     can('qtests_write') ? el('button',{class:'btn sec sm', onclick: () => goTeacher('qtest', grp)}, '📷 Тест / Тест по вопросам') : null,
     can('scores_edit') ? el('button',{class:'btn sec sm', onclick: () => goTeacher('test', grp)}, '🧮 Айлық балл / Баллы за месяц') : null));
   return W;
+}
+
+// учитель добавляет ребёнка в группу прямо из журнала (2 нажатия)
+let taState = { q: '', pick: null, sure: null };
+function teacherAddPanel(sl, date) {
+  const g = sl.b.grp, gr = gGrade(g), box = el('div',{class:'bk', style:'margin-top:10px'});
+  const free = x => /распредел/i.test(x) || x === 'Без группы';
+  const done = async (ids, msg) => { taState = { q: '', pick: null, sure: null }; jState.add = false; await load(); if (date <= today && ids.length) await jLesson(sl, date); render(); toast(msg); };
+  const add = async (s) => { const r = await api('group_add', { group: g, sids: [s.id] }); if (r) await done(r.ids || [], `${s.name} → ${g}`); };
+  box.append(el('b',null, `«${g}» тобына оқушы қосу / Добавить ученика в группу`),
+    el('p',{class:'muted small', style:'margin:4px 0 8px'}, 'Атын жазыңыз — бар болса, тізімнен таңдаңыз. Жоқ болса — жаңасын қосасыз. / Начните писать имя: если ребёнок уже есть — выберите, если нет — добавьте нового.'));
+  const q = inp({type:'search', value: taState.q, placeholder:'Оқушының аты / Имя ребёнка', style:'width:100%;margin:0;font-size:16px;padding:12px'}); q.dataset.k = 'taq';
+  q.addEventListener('input', () => { taState.q = q.value; taState.pick = null; clearTimeout(taState.t); taState.t = setTimeout(() => { render(); const x = document.querySelector('input[data-k="taq"]'); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 300); });
+  box.append(q);
+  const typed = taState.q.trim().replace(/\s+/g, ' '), list = el('div',{class:'addlist'});
+  const row = s => { const other = gr && gGrade(s.group) && gGrade(s.group) !== gr && !free(s.group);
+    const info = el('div',null, el('b',null, s.name), el('div',{class:'small muted'}, free(s.group) ? 'топсыз / ждёт группу' : `қазір / сейчас: ${s.group}`));
+    if (other) return el('div',{class:'addrow', style:'opacity:.6'}, info, el('span',{class:'small muted'}, 'басқа сынып / другой класс'));
+    if (free(s.group)) return el('div',{class:'addrow'}, info, el('button',{class:'btn', onclick: () => add(s)}, '＋ Қосу / Добавить'));
+    const sure = taState.sure === s.id;
+    return el('div',{class:'addrow'}, info, el('button',{class: sure ? 'btn' : 'btn sec', style: sure ? 'background:#E8A33D' : '', onclick: () => { if (sure) return add(s); taState.sure = s.id; render(); }}, sure ? `«${s.group}»-дан алу? Тағы басыңыз / Ещё раз` : '⇢ Ауыстыру / Перевести')); };
+  if (!typed) {
+    const pool = (S.students || []).filter(s => !s.paused && s.group !== g && free(s.group) && (!gr || gGrade(s.group) === gr || s.group === 'Без группы')).sort((a, b) => a.name.localeCompare(b.name));
+    if (pool.length) { list.append(el('div',{class:'small', style:'margin:10px 0 2px'}, el('b',null, `Топ күтіп тұр / Ждут группу${gr ? ` (${gr} сынып)` : ''}: ${pool.length}`))); pool.forEach(s => list.append(row(s))); }
+  } else {
+    const nq = normQ(typed);
+    const found = (S.students || []).filter(s => s.group !== g && (nameSim(typed, s.name) >= 0.84 || normQ(s.name).includes(nq))).sort((a, b) => (free(b.group) - free(a.group)) || a.name.localeCompare(b.name)).slice(0, 8);
+    const here = kidsOfGrp(g).filter(s => nameSim(typed, s.name) >= 0.84 || normQ(s.name).includes(nq));
+    if (here.length) list.append(el('p',{class:'small', style:'margin:10px 0 0'}, '✓ Бұл топта бар / Уже в группе: ' + here.map(s => s.name).join(', ')));
+    found.forEach(s => list.append(row(s)));
+    if (typed.split(' ').length < 2) list.append(el('p',{class:'small muted', style:'margin:10px 0 0'}, 'Жаңа оқушы үшін аты мен тегін толық жазыңыз / Для нового ученика впишите имя и фамилию.'));
+    else list.append(el('button',{class: found.length || here.length ? 'btn sec' : 'btn', style:'width:100%;margin-top:10px', onclick: async () => {
+      const r = await api('group_add', { group: g, name: typed }); if (!r) return;
+      if (r.dup) return toast(r.dup.archived ? `«${typed}» архивте бар — әкімшіге айтыңыз / В архиве — скажите администратору` : `«${typed}» бар: ${r.dup.group} / Уже есть в ${r.dup.group}`);
+      await done(r.ids || [], `«${typed}» қосылды / добавлен в «${g}»`); }}, found.length || here.length ? `Бұл басқа бала — жаңа «${typed}» қосу / Это другой ребёнок — добавить` : `＋ Жаңа оқушы / Новый ученик: «${typed}»`));
+  }
+  box.append(list); return box;
 }
 
 load();
