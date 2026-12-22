@@ -173,6 +173,7 @@ function heroCard(s, ga) {
   const m = ms[ms.length-1], pv = ms[ms.length-2];
   const tot = m && total(s.months[m]), d = pv && tot != null && total(s.months[pv]) != null ? tot - total(s.months[pv]) : null;
   const g = m && ga(m);
+  if (!msT.length) return el('div',{class:'card'}, el('div',{class:'l muted'}, 'Айлық тест / Месячный тест'), el('p',{class:'muted', style:'margin:6px 0 0'}, 'Нәтиже әлі жарияланған жоқ — жарияланғанда осында шығады / Результатов пока нет — появятся здесь, когда центр их опубликует.'));
   // итог месяца
   const hero = el('div',{class:'card hero'});
   hero.append(el('div',{class:'l'}, m ? `Месячный тест · ${MON(m)}` : 'Месячный тест'),
@@ -201,7 +202,7 @@ function subjGrid(s, onPick) {
     grid.append(el('button',{class:'scard', onclick: () => onPick(k)},
       el('div',{class:'sh'}, el('span',{class:'si'}, SICON[k]), el('span',{class:'sn'}, nm)),
       el('div',{class:'sv'}, v ?? '—', el('span',null,` / ${mx}`), o != null && v != null ? el('span',{class:'chip ' + (v-o >= 0 ? 'up' : 'dn')}, (v-o > 0 ? '+' : '') + (v-o)) : null),
-      el('div',{class:'bar'}, el('i',{style:`width:${Math.max(3, p || 0)}%;background:${pctC(p || 0)}`})),
+      v != null ? el('div',{class:'bar'}, el('i',{style:`width:${Math.max(3, p || 0)}%;background:${pctC(p || 0)}`})) : null,
       el('div',{class:'sf'}, src ? (bad ? el('span',{class:'pill p-bad'}, `${bad} ${bad === 1 ? 'тема' : bad < 5 ? 'темы' : 'тем'} — нужна помощь`) : el('span',{class:'pill p-ok'},'по темам всё хорошо')) : el('span',{class:'muted small'},'разбор по темам — после теста'), el('span',{class:'go'},'→'))));
   });
   return grid;
@@ -213,18 +214,19 @@ function parentNav(s) {
 function parentView(s) {
   if (pSubj) return subjView(s, pSubj, parentNav(s));
   const w = el('div',{class:'wrap narrow'}); const first = s.name.split(' ')[0];
-  w.append(el('h1',null,s.name), el('p',{class:'muted'}, `Группа ${s.group} · Zerdeli, Гагарина 93`));
-  w.append(heroCard(s, mm => ((S.groupAvg || []).find(x => x.group === grpOf(s, mm) && x.month === mm) || {}).avg ?? null));
+  w.append(el('h1',null,s.name), el('p',{class:'muted'}, `Тобы / Группа ${s.group} · Zerdeli, Гагарина 93`));
+  w.append(pJournal(s));
   w.append(activityCard(s, null));
+  w.append(heroCard(s, mm => ((S.groupAvg || []).find(x => x.group === grpOf(s, mm) && x.month === mm) || {}).avg ?? null));
   { const pg = (S.grid && S.grid.blocks || []).length ? parentGrid(s.group) : null; if (pg) w.append(pg); else if (S.schedule) w.append(scheduleCard(S.schedule, s.group)); }
   // предметы
-  w.append(el('h2',{style:'margin:22px 0 4px'},'Предметы'), el('p',{class:'muted small', style:'margin:0 0 10px'},'Нажмите на предмет — внутри результаты по темам и советы.'));
+  w.append(el('h2',{style:'margin:22px 0 4px'},'Пәндер / Предметы'), el('p',{class:'muted small', style:'margin:0 0 10px'},'Пәнді басыңыз — тақырыптар мен кеңестер / Нажмите на предмет — темы и советы.'));
   w.append(subjGrid(s, k => { pSubj = k; pOpen = null; render(); scrollTo({top:0}); }));
   // комментарии
-  const unread = s.comments.filter(c => !c.read).length;
-  const c2 = el('div',{class:'card', style:'margin-top:18px'}); c2.append(el('h2',null,'Комментарии учителей', unread ? el('span',{class:'pill p-bad', style:'margin-left:8px;vertical-align:middle'}, `${unread} новых`) : null));
-  if (!s.comments.length) c2.append(el('p',{class:'muted'},'Пока комментариев нет.'));
-  s.comments.forEach(c => c2.append(commentEl({...c, read: c.read}, true)));
+  const unread = s.comments.filter(c => !c.read && c.type !== 'note').length;
+  const c2 = el('div',{class:'card', style:'margin-top:18px'}); c2.append(el('h2',null,'Мұғалім пікірлері / Комментарии учителей', unread ? el('span',{class:'pill p-bad', style:'margin-left:8px;vertical-align:middle'}, `${unread} новых`) : null));
+  if (!s.comments.filter(c => c.type !== 'note').length) c2.append(el('p',{class:'muted'},'Әзірге пікір жоқ / Пока комментариев нет.'));
+  s.comments.filter(c => c.type !== 'note').forEach(c => c2.append(commentEl({...c, read: c.read}, true)));
   if (unread) api('comment_read', {sid: s.id}).then(r => { if (r) s.comments.forEach(c => c.read = 1); });
   w.append(c2);
   w.append(el('p',{class:'muted small'},'Вы видите данные только своего ребёнка. Результаты других детей не показываются — только среднее по группе.'));
@@ -1060,7 +1062,7 @@ function demoApi(action, a) {
 }
 const DEMO_STEPS = [
   { t: 'Добро пожаловать!', d: 'Это короткое обучение на ДЕМО-данных — ничего реального вы не испортите. Пройдите все шаги по порядку: кнопка «Дальше» откроется, когда шаг будет выполнен. В конце вы сможете работать с настоящими учениками. Займёт 7–10 минут.', ok: () => true },
-  { t: 'Добавьте ученика', d: 'Откройте «🗂 Ученики и группы». Группа «Демо-группа» уже выбрана. В поле «Кого добавить?» впишите имя и фамилию (например, свои). Если ребёнок уже есть в кабинете — он появится в списке, жмёте «＋ Сюда». Нового нет — жмёте «＋ Создать нового», потом «Нет диагностики». В реальной работе учеников добавляет администратор.', hl: ['🗂 Ученики и группы', '＋ Создать нового', 'Нет диагностики'], ok: () => !!demoNew() },
+  { t: 'Добавьте ученика', d: 'Откройте «🗂 Ученики и группы». Группа «Демо-группа» уже выбрана. В поле «Кого добавить?» впишите любое имя (например, своё). Если ребёнок уже есть в кабинете — он появится в списке, жмёте «＋ Сюда». Нового нет — жмёте «＋ Создать нового», потом «Нет диагностики». В реальной работе учеников добавляет администратор.', hl: ['🗂 Ученики и группы', '＋ Создать нового', 'Нет диагностики'], ok: () => !!demoNew() },
   { t: 'Внесите месячный балл', d: () => `Вкладка «📝 Журнал и тесты» → «📝 Тесты» → «🧮 Баллы за месяц» → месяц «Декабрь». В строке «${demoNew().name}» впишите балл по АНГЛИЙСКОМУ (например, 150 из 200). Сохраняется само.`, hl: ['📝 Журнал и тесты', '🧮 Баллы за месяц', 'Декабрь'], ok: () => demoNew().months['2026-12'][3] != null },
   { t: 'Создайте тест по фото', d: '«📝 Тесты» → «📷 Тест по вопросам» → «＋ Месячный тест» (недельный делается так же — кнопка «＋ Недельный тест»). Предмет — Математика. Нажмите «📎 Взять пример фото» (в работе вы фотографируете распечатку телефоном или загружаете PDF / Word / Excel), затем «2. Распознать вопросы и темы (ИИ)». ИИ сам подберёт тему к каждому вопросу — проверьте и нажмите «4. Сохранить тест».', hl: ['📷 Тест по вопросам', '＋ Месячный тест', '📎 Взять пример фото', '2. Распознать вопросы и темы (ИИ)', '4. Сохранить тест'], ok: () => DEMO.S.qtests.length > 0 },
   { t: 'Отметьте ошибки ученика', d: () => `Допустим, ${demoNew().name} ошибся в вопросах 1 и 4. Вопрос 1 — про скидку 15%, поэтому ИИ записал тему «${DEMO.S.qtests[0].topics[0]}». В строке ученика в поле «Ошибки» впишите «1, 4» и нажмите Enter или кликните мимо. Остальные вопросы станут верными. Так по каждой теме считается %.`, hl: [], ok: () => { const q = DEMO.S.qtests[0], m = q && q.marks[demoNew().id]; return !!m && m.includes('0'); } },
@@ -1133,7 +1135,7 @@ function churnTab() {
 const LVL = v => v == null ? null : v <= 4 ? ['низкий', 'p-bad', 'var(--bad)'] : v <= 7 ? ['средний', 'p-warn', 'var(--warn)'] : ['высокий', 'p-ok', 'var(--ok)'];
 const avg1 = xs => xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length * 10) / 10 : null;
 function activityOf(s, subj) {
-  const ls = (s.lessons || []).filter(l => !subj || l.subj === subj);
+  const ls = (s.lessons || []).filter(l => (!subj || l.subj === subj) && (l.st === undefined || l.st != null));
   const present = ls.filter(l => l.was).length, hwLs = ls.filter(l => l.hw || (l.files && l.files.length));
   const hw = ls.map(l => l.hwMark).filter(x => x != null), act = ls.map(l => l.actMark).filter(x => x != null);
   return { n: ls.length, present, missed: ls.length - present, att: ls.length ? Math.round(present / ls.length * 100) : null,
@@ -1144,14 +1146,37 @@ function lvlBox(label, v, sub) {
   return el('div',{class:'card kpi'}, el('div',{class:'l'}, label), el('div',{class:'v', style: L ? `color:${L[2]}` : ''}, v ?? '—', v != null ? el('span',{class:'muted', style:'font-size:14px'},' / 10') : null),
     el('div',{class:'s'}, L ? el('span',{class:'pill ' + L[1]}, L[0] + ' уровень') : null, sub ? el('span',{class:'muted small', style:'margin-left:6px'}, sub) : null));
 }
+// журнал для родителя: последние уроки по всем предметам — был / не был, баллы ДЗ и активности, заметка учителя, домашка
+let pJAll = false;
+function pJournal(s) {
+  const ls = (s.lessons || []).slice().sort((a, b) => b.date.localeCompare(a.date) || String(b.time || '').localeCompare(String(a.time || '')));
+  const c = el('div',{class:'card pj'});
+  c.append(el('h2',{style:'margin:0'}, '📒 Сабақтар / Уроки'), el('p',{class:'muted small', style:'margin:4px 0 8px'}, 'Үй тапсырмасы мен сабақтағы белсенділік — 10 балдық жүйе / Домашка и работа на уроке — по 10-балльной шкале'));
+  if (!ls.length) { c.append(el('p',{class:'muted'}, 'Мұғалім сабақты белгілегенде осында шығады / Появится, когда учитель отметит урок.')); return c; }
+  const sc = (v, label) => v == null ? null : el('span',{class:'pjs ' + (LVL(v) || ['', 'p-g'])[1]}, el('small',null, label), el('b',null, v), el('small',null, '/10'));
+  (pJAll ? ls : ls.slice(0, 8)).forEach(l => {
+    const note = (s.comments || []).find(x => x.type === 'note' && x.lesson_id === l.id);
+    const row = el('div',{class:'pjr'});
+    row.append(el('div',{class:'pjh'}, el('span',{class:'pjd'}, fmtD(l.date) + (l.time ? ' · ' + String(l.time).split('–')[0] : '')), el('b',null, SNAME[l.subj] || l.subj),
+      l.st === 'p' ? el('span',{class:'pill p-ok'}, 'келді / был') : l.st === 'a' ? el('span',{class:'pill p-bad'}, 'келмеді / не был') : null));
+    if (l.topic) row.append(el('div',{class:'small'}, el('span',{class:'muted'}, 'Тақырып / Тема: '), l.topic));
+    const sx = [sc(l.hwMark, 'ҮТ / ДЗ'), sc(l.actMark, 'Белсенділік / Работа на уроке')].filter(Boolean);
+    if (sx.length) row.append(el('div',{class:'pjsc'}, ...sx));
+    if (note) row.append(el('div',{class:'pjn'}, '💬 ', note.text, el('span',{class:'muted small'}, ' — ' + (note.author || ''))));
+    if (l.hw || (l.files || []).length) { const h = el('div',{class:'hwbox'}); if (l.hw) h.append(el('div',null, el('b',null, 'Үйге / Дома: '), l.hw)); if ((l.files || []).length) h.append(el('div',{class:'flist'}, ...l.files.map(fileLink))); row.append(h); }
+    c.append(row);
+  });
+  if (ls.length > 8) c.append(el('button',{class:'btn sec sm', style:'margin-top:8px', onclick: () => { pJAll = !pJAll; render(); }}, pJAll ? 'Жасыру / Свернуть' : `Барлығы / Все уроки (${ls.length})`));
+  return c;
+}
 function activityCard(s, subj) {
   const a = activityOf(s, subj); const w = el('div');
-  w.append(el('h2',{style:'margin:20px 0 4px'}, subj ? 'Активность по предмету' : 'Активность на уроках'),
+  w.append(el('h2',{style:'margin:20px 0 4px'}, subj ? 'Пән бойынша / Активность по предмету' : 'Сабақтағы белсенділік / Активность на уроках'),
     el('p',{class:'muted small', style:'margin:0 0 8px'}, a.n ? 'Оценки учителей по 10-балльной шкале: 1–4 низкий, 5–7 средний, 8–10 высокий уровень.' : 'Появится, когда учителя начнут отмечать уроки.'));
   if (!a.n) return w;
   const g = el('div',{class:'grid g4 k3s'});
-  g.append(el('div',{class:'card kpi'}, el('div',{class:'l'},'Посещаемость'), el('div',{class:'v', style:`color:${a.att >= 90 ? 'var(--ok)' : a.att >= 75 ? 'var(--warn)' : 'var(--bad)'}`}, a.att + '%'), el('div',{class:'s'}, `был(а) ${a.present} из ${a.n}` + (a.missed ? ` · пропусков ${a.missed}` : ''))),
-    lvlBox('Домашние задания', a.hwAvg, a.hwGiven ? `проверено ${a.hwSent} из ${a.hwGiven}` : ''), lvlBox('Работа на уроке', a.actAvg, ''));
+  g.append(el('div',{class:'card kpi'}, el('div',{class:'l'},'Қатысу / Посещаемость'), el('div',{class:'v', style:`color:${a.att >= 90 ? 'var(--ok)' : a.att >= 75 ? 'var(--warn)' : 'var(--bad)'}`}, a.att + '%'), el('div',{class:'s'}, `был(а) ${a.present} из ${a.n}` + (a.missed ? ` · пропусков ${a.missed}` : ''))),
+    lvlBox('Үй тапсырмасы / Домашка', a.hwAvg, a.hwGiven ? `проверено ${a.hwSent} из ${a.hwGiven}` : ''), lvlBox('Белсенділік / Работа на уроке', a.actAvg, ''));
   w.append(g); return w;
 }
 function topicBest(my) { const m = {}; my.forEach(x => { if (!m[x.plan_id] || x.pct > m[x.plan_id].pct) m[x.plan_id] = x; }); return m; }
@@ -1181,12 +1206,12 @@ const fileUrl = (id, dl) => `${BASE}/api?file=${id}${dl ? '&dl=1' : ''}`;
 const fileLink = f => el('a',{class:'flink', href: fileUrl(f.id), target:'_blank', rel:'noopener'}, (/^image\//.test(f.mime) ? '🖼 ' : '📄 ') + f.name);
 function lessonsCard(s, ls, staff) {
   const c = el('div',{class:'card'}); c.append(el('h2',null,'Уроки и домашние задания'));
-  const miss = ls.filter(l => !l.was);
+  const miss = ls.filter(l => l.st === undefined ? !l.was : l.st === 'a');
   if (miss.length) c.append(el('div',{class:'demo'}, `Пропущено уроков: ${miss.length}. Пропущенная тема чаще всего и становится пробелом — задания и материалы урока можно скачать ниже.`));
   ls.slice(0, 40).forEach(l => {
     const row = el('div',{class:'lrow'});
-    row.append(el('div',{class:'hdr'}, el('span',{class:'muted small', style:'width:78px'}, fmtD(l.date)), el('b',{style:'flex:1'}, l.topic),
-      l.was ? el('span',{class:'pill p-ok'},'был(а)') : el('span',{class:'pill p-bad'},'пропустил(а)'),
+    row.append(el('div',{class:'hdr'}, el('span',{class:'muted small', style:'width:78px'}, fmtD(l.date)), el('b',{style:'flex:1'}, l.topic || el('span',{class:'muted'}, 'тема не указана')),
+      l.was ? el('span',{class:'pill p-ok'},'был(а)') : l.st === null ? null : el('span',{class:'pill p-bad'},'пропустил(а)'),
       l.actMark != null ? el('span',{class:'pill ' + LVL(l.actMark)[1], title:'Работа на уроке'}, `урок ${l.actMark}`) : null,
       l.hwMark != null ? el('span',{class:'pill ' + LVL(l.hwMark)[1], title:'Домашнее задание'}, `ДЗ ${l.hwMark}`) : null));
     if (l.hw || (l.files || []).length) {
@@ -1631,7 +1656,7 @@ function lessonPage(l) {
   const opts = () => [...plt.filter(p => !p.done_at || p.title === l.topic).map(p => ({ v: p.title, hint: 'из программы' })), ...topicsFor(l.subj).map(v => ({ v, hint: '' }))].filter((x, i, a) => a.findIndex(y => y.v === x.v) === i);
   const tc = combo({ value: l.topic || '', placeholder: 'Тема урока — начните вводить или выберите из программы', options: opts, allowNew: false, style:'flex:1;min-width:240px' });
   const hw = inp({type:'text', value: l.hw || '', placeholder:'Домашнее задание (необязательно)'}); const vis = el('input',{type:'checkbox', checked: l.vis !== false ? '' : null});
-  if (!l.topic) f.append(el('p',{class:'muted small', style:'margin-top:0'}, 'Пока тема не вписана, урок не виден родителям. Посещаемость уже сохранена.'));
+  if (!l.topic) f.append(el('p',{class:'muted small', style:'margin-top:0'}, 'Тему впишите — родитель увидит, что прошли. Отметка и баллы родителю уже видны.'));
   f.append(el('div',{class:'hdr'}, tc), hw, el('div',{class:'hdr'}, el('label',{style:'display:flex;gap:6px;align-items:center'}, vis, 'Показать родителям'),
     ok ? el('button',{class:'btn', style:'margin-left:auto', onclick: async () => { const t = tc.input.value.trim(); if (t.length < 2) return toast('Впишите тему'); const pl = plt.find(p => normQ(p.title) === normQ(t));
       if (await api('lesson_upd', { id: l.id, topic: t, hw: hw.value, vis: vis.checked, plan_id: pl ? pl.id : null })) await reload('Тема сохранена'); }}, 'Сохранить тему') : null));
@@ -1977,10 +2002,10 @@ function groupKidsCard() {
     const here = inG.filter(s => nameSim(typed, s.name) >= 0.84 || normQ(s.name).includes(nq));
     if (here.length) list.append(el('p',{class:'small', style:'margin:10px 0 0'}, '✓ Уже в этой группе: ' + here.map(s => s.name).join(', ')));
     if (found.length) { list.append(el('div',{style:'margin:10px 0 4px'}, el('b',null, 'Нашли в кабинете — нажмите, чтобы добавить:'))); found.forEach(s => list.append(rowOf(s))); }
-    const two = typed.split(' ').length >= 2;
+    const two = typed.split(' ').length >= 2 || (DEMO && typed.length >= 2);
     const nb = el('div',{class:'bk', style:'background:#fff;margin-top:10px'});
     if (!two) nb.append(el('p',{class:'small muted', style:'margin:0'}, found.length || here.length ? 'Нет нужного? Впишите имя и фамилию полностью — появится кнопка «Создать нового».' : 'Никого не нашли. Допишите фамилию — появится кнопка «Создать нового».'));
-    else if (skState.pick !== typed) nb.append(el('button',{class: found.length || here.length ? 'btn sec' : 'btn', style:'width:100%', onclick: () => { skState.pick = typed; render(); }}, found.length || here.length ? `Это другой ребёнок — создать «${typed}»` : `＋ Создать нового: «${typed}»`));
+    else if (skState.pick !== typed) { const sim = !DEMO && (found.length || here.length); nb.append(el('button',{class: sim ? 'btn sec' : 'btn', style:'width:100%', onclick: () => { skState.pick = typed; render(); }}, sim ? `Это другой ребёнок — создать «${typed}»` : `＋ Создать нового: «${typed}»`)); }
     else {
       const dfi = el('input',{type:'file', multiple:'', accept:'image/*,.pdf,.doc,.docx,.xls,.xlsx', style:'display:none'});
       const make = async files => { const id = await addStudent(typed, g, true); if (!id) return; let ok = 0;

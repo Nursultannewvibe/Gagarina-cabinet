@@ -93,9 +93,11 @@ export async function state(D: D1Database, me: Acc | null) {
     const scores = ids.length ? (await D.prepare(`SELECT student_id, month, subj, val FROM scores WHERE student_id IN (${ph(ids)})`).bind(...ids).all()).results as any[] : [];
     // среднее по группе — только агрегат, без чужих имён
     const avg = grps.length ? (await D.prepare(`SELECT t.grp, t.month, AVG(t.total) AS a FROM (SELECT student_id, month, MAX(grp) AS grp, SUM(val) AS total, COUNT(val) AS n FROM scores GROUP BY student_id, month) t WHERE t.grp IN (${ph(grps)}) AND t.n = 6 GROUP BY t.grp, t.month`).bind(...grps).all()).results as any[] : [];
-    const comments = ids.length ? (await D.prepare(`SELECT c.id, c.student_id, c.type, c.text, c.date, c.read, a.name AS author FROM comments c LEFT JOIN accounts a ON a.id = c.author_id WHERE c.vis = 'parent' AND c.student_id IN (${ph(ids)}) ORDER BY c.date DESC, c.id DESC`).bind(...ids).all()).results : [];
-    const lessons = grps.length ? (await D.prepare(`SELECT id, date, subj, grp, topic, hw, plan_id FROM lessons WHERE vis = 1 AND topic != '' AND grp IN (${ph(grps)}) ORDER BY date DESC LIMIT 200`).bind(...grps).all()).results as any[] : [];
+    const comments = ids.length ? (await D.prepare(`SELECT c.id, c.student_id, c.type, c.text, c.date, c.read, c.lesson_id, a.name AS author FROM comments c LEFT JOIN accounts a ON a.id = c.author_id WHERE c.vis = 'parent' AND c.student_id IN (${ph(ids)}) ORDER BY c.date DESC, c.id DESC`).bind(...ids).all()).results : [];
+    // уроки: урок группы с темой — или любой урок, где ребёнка отметили / поставили балл (учителя часто не пишут тему)
+    const lessons = ids.length ? (await D.prepare(`SELECT id, date, time, subj, grp, topic, hw, plan_id FROM lessons WHERE vis = 1 AND ((topic != '' AND grp IN (${ph(grps)})) OR id IN (SELECT lesson_id FROM lesson_att WHERE student_id IN (${ph(ids)})) OR id IN (SELECT lesson_id FROM lesson_abs WHERE student_id IN (${ph(ids)})) OR id IN (SELECT lesson_id FROM lesson_marks WHERE student_id IN (${ph(ids)}))) ORDER BY date DESC, time DESC LIMIT 300`).bind(...grps, ...ids, ...ids, ...ids).all()).results as any[] : [];
     const att = lessons.length && ids.length ? (await D.prepare(`SELECT lesson_id, student_id FROM lesson_att WHERE lesson_id IN (${ph(lessons)}) AND student_id IN (${ph(ids)})`).bind(...lessons.map(l => l.id), ...ids).all()).results as any[] : [];
+    const abs = lessons.length && ids.length ? (await D.prepare(`SELECT lesson_id, student_id FROM lesson_abs WHERE lesson_id IN (${ph(lessons)}) AND student_id IN (${ph(ids)})`).bind(...lessons.map(l => l.id), ...ids).all()).results as any[] : [];
     const plan = grps.length ? (await D.prepare(`SELECT id, subj, grp, ord, title, done_at FROM plan_topics WHERE grp IN (${ph(grps)}) ORDER BY subj, ord, id`).bind(...grps).all()).results as any[] : [];
     const lmarks = lessons.length && ids.length ? (await D.prepare(`SELECT lesson_id, student_id, hw, act FROM lesson_marks WHERE lesson_id IN (${ph(lessons)}) AND student_id IN (${ph(ids)})`).bind(...lessons.map(l => l.id), ...ids).all()).results as any[] : [];
     const lfiles = lessons.length ? (await D.prepare(`SELECT id, kind, lesson_id, student_id, name, mime, size, created FROM files WHERE lesson_id IN (${ph(lessons)}) AND kind = 'lesson'`).bind(...lessons.map(l => l.id)).all()).results as any[] : [];
@@ -108,8 +110,9 @@ export async function state(D: D1Database, me: Acc | null) {
       me: meOut, months,
       kids: kids.map(k => ({ id: k.id, name: k.name, group: k.grp, weak: JSON.parse(k.weak), mgrp: Object.fromEntries(hist.filter(h => h.student_id === k.id).map(h => [h.month, h.grp])),
         months: Object.fromEntries([...pub].map(m => [m, SUBJ.map(sj => { const r = scores.find(x => x.student_id === k.id && x.month === m && x.subj === sj); return r ? r.val : null; })]).filter(([, v]) => (v as any[]).some(x => x != null))),
-        lessons: lessons.filter(l => l.grp === k.grp).map(l => { const mk = lmarks.find(x => x.lesson_id === l.id && x.student_id === k.id);
-          return { ...l, was: att.some(a => a.lesson_id === l.id && a.student_id === k.id), hwMark: mk?.hw ?? null, actMark: mk?.act ?? null,
+        lessons: lessons.filter(l => (l.grp === k.grp && l.topic) || att.some(a => a.lesson_id === l.id && a.student_id === k.id) || abs.some(a => a.lesson_id === l.id && a.student_id === k.id) || lmarks.some(a => a.lesson_id === l.id && a.student_id === k.id)).map(l => { const mk = lmarks.find(x => x.lesson_id === l.id && x.student_id === k.id);
+          const was = att.some(a => a.lesson_id === l.id && a.student_id === k.id), ab = abs.some(a => a.lesson_id === l.id && a.student_id === k.id);
+          return { ...l, was, st: was ? "p" : ab ? "a" : null, hwMark: mk?.hw ?? null, actMark: mk?.act ?? null,
             files: lfiles.filter(f => f.lesson_id === l.id && f.kind === 'lesson') }; }),
         plan: plan.filter(p => p.grp === k.grp),
         stopics: stp.filter(x => x.student_id === k.id).map(({ student_id, ...x }) => x),
