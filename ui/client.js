@@ -333,7 +333,7 @@ function teacherView(embedded) {
 }
 const TEACHER_TOP = [['today','📒 Журнал'], ['tests','📝 Тесты'], ['kids','👥 Ученики'], ['more','⋯ Ещё']];
 const TAB_PARENT = { today:'today', qtest:'tests', test:'tests', cards:'kids', group:'kids', comments:'kids', lessons:'more', sched:'more' };
-const SUB_TOP_LABEL = { '📷 Тест по вопросам':'📝 Тесты', '🧮 Баллы за месяц':'📝 Тесты', '📊 Сводка группы':'👥 Ученики', '💬 Комментарии':'👥 Ученики', '📚 Пройденные темы':'⋯ Ещё', '🏫 Расписание центра':'⋯ Ещё' };
+const SUB_TOP_LABEL = { '🗂 Ученики и группы':'🧑‍🎓 Ученики', '🧑‍🎓 Карточки учеников':'🧑‍🎓 Ученики', '📝 Журнал и тесты':'📝 Тесты', '📷 Тест по вопросам':'📝 Тесты', '🧮 Баллы за месяц':'📝 Тесты', '📊 Сводка группы':'👥 Ученики', '💬 Комментарии':'👥 Ученики', '📚 Пройденные темы':'⋯ Ещё', '🏫 Расписание центра':'⋯ Ещё' };
 
 function testEntry(kids) {
   const c = el('div',{class:'card'});
@@ -561,12 +561,19 @@ function adminView() {
   const noParent = St.filter(s => !(S.parents || []).some(p => p.sids.includes(s.id)));
   const k = el('div',{class:'grid g4'});
   [['Учеников', St.length, `${groups().length} групп`], [`Заполнено · ${m ? MON(m).toLowerCase() : ''}`, St.length && m ? Math.round(fillN/(St.length*6)*100) + '%' : '—', `${fillN} из ${St.length*6} оценок`], ['Родители в системе', (S.parents||[]).length, `заходили: ${(S.parents||[]).filter(p=>p.last_login).length} · детей без родителя: ${noParent.length}`], ['Комментарии за месяц', S.comments.filter(c => c.date >= mStart).length, `без комментария: ${St.filter(s => !S.comments.some(c => c.student_id === s.id && c.date >= mStart)).length} детей`], ['В зоне риска', risk.length, 'упали на 100+ или ниже 600']].forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
-  if (can('reports_view')) w.append(k);
   const tabs = el('div',{class:'tabs'});
   const T = [['today','📒 Журнал', !DEMO && (can('lessons_write') || can('reports_view'))],['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['sched','🗓 Расписание', true],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
   if (!T.some(x => x[0] === aState.tab)) aState.tab = T[0][0];
-  T.forEach(([kk,l]) => tabs.append(el('button',{class: aState.tab === kk ? 'on' : '', onclick: () => { if (kk === 'cards') cState.view = 'list'; aState.tab = kk; render(); }}, l)));
+  // 13 вкладок → 6 разделов; внутри раздела — подвкладки (старые названия, чтобы обучение и ссылки работали)
+  const AG = [['📒 Журнал',['today']],['🧑‍🎓 Ученики',['cards','students','parents']],['📝 Тесты',['control','work']],['📊 Аналитика',['topics','risk','churn']],['🗓 Расписание',['sched']],['⚙️ Управление',['staff','roles','settings']]]
+    .map(([l, ks]) => [l, ks.filter(k => T.some(x => x[0] === k))]).filter(g => g[1].length);
+  const go = kk => { if (kk === 'cards') cState.view = 'list'; aState.tab = kk; render(); };
+  const curG = AG.find(g => g[1].includes(aState.tab)) || AG[0];
+  AG.forEach(([l, ks]) => tabs.append(el('button',{class: curG[0] === l ? 'on' : '', onclick: () => go(curG[0] === l ? aState.tab : (aState.last && aState.last[l]) || ks[0])}, ks.length === 1 ? (T.find(x => x[0] === ks[0])[1]) : l)));
   w.append(tabs);
+  aState.last = { ...(aState.last || {}), [curG[0]]: aState.tab };
+  if (can('reports_view') && (curG[0] === '📊 Аналитика' || DEMO)) w.append(k);
+  if (curG[1].length > 1) { const sub = el('div',{class:'tabs subtabs'}); curG[1].forEach(kk => sub.append(el('button',{class: aState.tab === kk ? 'on' : '', onclick: () => go(kk)}, T.find(x => x[0] === kk)[1]))); w.append(sub); }
   const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab, roles: rolesTab, cards: studentCards, churn: churnTab, sched: scheduleTab, today: todayTab}[aState.tab]();
   w.append(V); return w;
 }
@@ -1099,7 +1106,7 @@ function demoHighlight() {
   document.querySelectorAll('.hlx').forEach(e => e.classList.remove('hlx'));
   if (!DEMO) return; const st = DEMO_STEPS[DEMO.step]; if (!st.hl || st.ok()) return;
   const bs = [...document.querySelectorAll('button')];
-  for (const label of st.hl) { let b = bs.find(x => x.textContent.trim().startsWith(label) && !x.closest('.demopanel')); if (!b && SUB_TOP_LABEL[label]) b = bs.find(x => x.textContent.trim() === SUB_TOP_LABEL[label] && !x.closest('.demopanel')); if (b && !b.classList.contains('on')) { b.classList.add('hlx'); break; } }
+  for (const label of st.hl) { let b = bs.find(x => x.textContent.trim().startsWith(label) && !x.closest('.demopanel')); if (!b && SUB_TOP_LABEL[label]) { const cand = bs.filter(x => x.textContent.trim() === SUB_TOP_LABEL[label] && !x.closest('.demopanel')); b = cand.find(x => !x.classList.contains('on')) || cand[0]; } if (b && !b.classList.contains('on')) { b.classList.add('hlx'); break; } }
 }
 
 

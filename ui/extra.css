@@ -138,3 +138,6 @@ table.wkme td{vertical-align:top;padding:4px}.wkb{display:flex;flex-direction:co
 .pjs b{font-size:18px}
 .pjs small{font-size:12px;opacity:.8}
 .pjn{background:#F6FBE6;border-radius:10px;padding:8px 10px;font-size:14px}
+.tabs.subtabs{margin-top:-6px;background:transparent}
+.tabs.subtabs button{font-size:14px;padding:8px 14px;min-height:40px;background:#fff;border:1px solid #DDD9CF}
+.tabs.subtabs button.on{background:#1F2421;color:#fff;border-color:#1F2421}
