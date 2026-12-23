@@ -187,6 +187,11 @@ export async function state(D: D1Database, me: Acc | null) {
     const parents = (await D.prepare("SELECT a.id, a.name, a.phone, a.temp, a.disabled, a.last_login, (SELECT json_group_array(student_id) FROM parent_kids WHERE parent_id = a.id) AS sids FROM accounts a WHERE a.role = 'parent' ORDER BY a.name").all()).results as any[];
     out.parents = parents.map(p => ({ ...p, sids: JSON.parse(p.sids || "[]") }));
   }
+  if (campCan(me)) {
+    try {
+      out.camp = { groups: (await D.prepare("SELECT * FROM camp_groups ORDER BY grade, lang, id").all()).results, leads: (await D.prepare("SELECT id, name, phone, grade, lang, group_id, status, note, invited_at, src, created FROM camp_leads ORDER BY created DESC, id DESC").all()).results };
+    } catch (e) { console.log("camp state failed", String(e)); }
+  }
   if (can(me, "settings_manage")) {
     const k = await D.prepare("SELECT value FROM settings WHERE key = 'gemini_key'").first<{ value: string }>();
     const md = await D.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").first<{ value: string }>();
@@ -714,6 +719,7 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       if (typeof a.geminiModel === "string" && /^[a-z0-9.\-]+$/.test(a.geminiModel)) await D.prepare("INSERT INTO settings (key, value) VALUES ('gemini_model', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(a.geminiModel).run();
       return { ok: true };
     }
+    case "camp_lead_save": case "camp_lead_del": case "camp_group_save": case "camp_group_del": need(campCan(M), "Нет права на раздел «Интенсив»"); return campAct(D, a);
     case "import": need(can(M, "settings_manage"), "Нет права на импорт"); return importData(D, a.data);
   }
   fail(400, "Неизвестное действие");
@@ -879,6 +885,7 @@ const BACKUP_TABLES: [string, string][] = [
   ["students", "SELECT * FROM students"], ["scores", "SELECT * FROM scores"], ["score_log", "SELECT * FROM score_log"], ["months", "SELECT * FROM months"],
   ["comments", "SELECT * FROM comments"], ["lessons", "SELECT * FROM lessons"], ["lesson_att", "SELECT * FROM lesson_att"],
   ["qtests", "SELECT * FROM qtests"], ["qmarks", "SELECT * FROM qmarks"], ["topic_scores", "SELECT * FROM topic_scores"], ["ai_notes", "SELECT * FROM ai_notes"],
+  ["camp_groups", "SELECT * FROM camp_groups"], ["camp_leads", "SELECT * FROM camp_leads"],
   ["roles", "SELECT * FROM roles"], ["parent_kids", "SELECT * FROM parent_kids"],
   ["accounts", "SELECT id, role, name, phone, subj, role_id, owner, onboarded, last_login, created FROM accounts"],
 ];
@@ -1035,4 +1042,79 @@ async function geminiFast(D: D1Database, key: string, model: string, body: unkno
     console.log("gemini busy", plan[i], r.status);
   }
   return r!;
+}
+
+// ---------- зимний интенсив: заявки с лендинга, группы, приглашения в WhatsApp
+const CAMP_KEY_HASH = "8269d831f3766cc51167198f8bec9cd6e2645d65821869ea7dc31e224e3e5e31";
+const CAMP_ST = ["new", "invited", "joined", "declined"];
+const campCan = (me: Acc | null) => can(me, "students_manage") || can(me, "parents_manage");
+const campGrade = (v: unknown) => { const n = +(String(v ?? "").match(/\d+/) || [0])[0]; return n >= 2 && n <= 5 ? n : null; };
+const campLang = (v: unknown) => { const x = String(v ?? "").toLowerCase(); return /^(kz|kk|қаз|каз)/.test(x) ? "kz" : /^(ru|рус|орыс)/.test(x) ? "ru" : null; };
+const campDk = (n: string, name: string) => n + "|" + nameKey(name);
+// подходящая группа, где ещё есть место (отказавшиеся места не занимают)
+async function campFree(D: D1Database, grade: number | null, lang: string | null) {
+  if (!grade || !lang) return null;
+  const g = await D.prepare("SELECT g.id FROM camp_groups g WHERE g.grade = ? AND g.lang = ? AND (SELECT COUNT(*) FROM camp_leads l WHERE l.group_id = g.id AND l.status != 'declined') < g.cap ORDER BY g.id LIMIT 1").bind(grade, lang).first<{ id: number }>();
+  return g?.id ?? null;
+}
+async function campAdd(D: D1Database, x: { name: string; phone: string; grade: number | null; lang: string | null; src: string; created: string }) {
+  const gid = await campFree(D, x.grade, x.lang), n = normPh(x.phone);
+  // номер неполный — заявку всё равно сохраняем как прислали, чтобы не потерять человека
+  const r = await D.prepare("INSERT INTO camp_leads (dk, name, phone, grade, lang, group_id, src, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(dk) DO NOTHING")
+    .bind(campDk(n, x.name), x.name, n.length === 10 ? fmtPh(n) : x.phone.slice(0, 40), x.grade, x.lang, gid, x.src, x.created).run();
+  return !!r.meta.changes;
+}
+export async function campIntake(D: D1Database, key: string | null, body: any) {
+  if (!key || !safeEq(await tokHash(key), CAMP_KEY_HASH)) fail(403, "forbidden");
+  const p = body?.payload && typeof body.payload === "object" ? body.payload : body;
+  const d = p?.data || p?.formResponse;
+  if (!d || typeof d !== "object") fail(400, "no form data");
+  const f = (re: RegExp) => { const k = Object.keys(d).find(k => re.test(k)); return k ? String(d[k] ?? "").trim() : ""; };
+  const name = f(/child|name|бала|реб/i).slice(0, 120) || "Без имени", phone = f(/phone|тел/i);
+  if (!phone) return { ok: true, skipped: true }; // форма другой страницы или пустая
+  const at = new Date(p.submittedAt || p.dateSubmitted || Date.now());
+  const added = await campAdd(D, { name, phone, grade: campGrade(f(/класс|сынып|grade/i)), lang: campLang(f(/язык|тіл|lang|group/i)), src: "site", created: isNaN(+at) ? nowIso() : at.toISOString() });
+  return { ok: true, added };
+}
+async function campAct(D: D1Database, a: any) {
+  if (a.action === "camp_group_save") {
+    const wa = String(a.wa || "").trim(), cap = Math.round(+a.cap), grade = campGrade(a.grade), lang = campLang(a.lang), name = String(a.name || "").trim().slice(0, 80);
+    need(!wa || /^https:\/\/chat\.whatsapp\.com\/[\w\-]+(\?[\w\-=&%.]*)?$/.test(wa), "Ссылка должна начинаться с https://chat.whatsapp.com/");
+    need(cap >= 1 && cap <= 100, "Мест в группе: от 1 до 100"); need(name && grade && lang, "Укажите название, класс и язык группы");
+    const v = [name, grade, lang, String(a.time || "").trim().slice(0, 120), String(a.teacher || "").trim().slice(0, 80), cap, wa];
+    if (a.id) await D.prepare("UPDATE camp_groups SET name = ?, grade = ?, lang = ?, time = ?, teacher = ?, cap = ?, wa = ? WHERE id = ?").bind(...v, a.id).run();
+    else await D.prepare("INSERT INTO camp_groups (name, grade, lang, time, teacher, cap, wa) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(...v).run();
+    return { ok: true };
+  }
+  if (a.action === "camp_group_del") {
+    need(!(await D.prepare("SELECT 1 FROM camp_leads WHERE group_id = ? LIMIT 1").bind(a.id).first()), "Сначала переведите детей из этой группы");
+    await D.prepare("DELETE FROM camp_groups WHERE id = ?").bind(a.id).run(); return { ok: true };
+  }
+  if (a.action === "camp_lead_del") { await D.prepare("DELETE FROM camp_leads WHERE id = ?").bind(a.id).run(); return { ok: true }; }
+  // заявка: новая вручную или изменение отдельных полей
+  if (!a.id) {
+    const name = String(a.name || "").trim().slice(0, 120); need(name.length > 1, "Впишите имя ребёнка"); need(normPh(a.phone).length === 10, "Номер: 10 цифр после +7");
+    const grade = campGrade(a.grade), lang = campLang(a.lang); need(grade && lang, "Выберите класс и язык");
+    need(await campAdd(D, { name, phone: String(a.phone), grade, lang, src: "admin", created: nowIso() }), "Этот ребёнок уже в списке"); return { ok: true };
+  }
+  const l = await D.prepare("SELECT * FROM camp_leads WHERE id = ?").bind(a.id).first<any>(); need(l, "Заявка не найдена");
+  if ("group_id" in a) {
+    const gid = +a.group_id || null;
+    if (gid) {
+      const g = await D.prepare("SELECT cap, (SELECT COUNT(*) FROM camp_leads WHERE group_id = g.id AND status != 'declined' AND id != ?) AS n FROM camp_groups g WHERE g.id = ?").bind(l.id, gid).first<{ cap: number; n: number }>();
+      need(g, "Группа не найдена"); need(g!.n < g!.cap, "В этой группе мест нет");
+    }
+    // другая группа — другой чат, приглашение нужно отправить заново
+    if (gid !== l.group_id) await D.prepare("UPDATE camp_leads SET group_id = ?, invited_at = NULL, status = CASE WHEN status = 'declined' THEN status ELSE 'new' END WHERE id = ?").bind(gid, l.id).run();
+  }
+  if (a.status !== undefined) {
+    need(CAMP_ST.includes(a.status), "Неизвестный статус");
+    if (l.status === "declined" && a.status !== "declined" && l.group_id) {
+      const g = await D.prepare("SELECT cap, (SELECT COUNT(*) FROM camp_leads WHERE group_id = g.id AND status != 'declined') AS n FROM camp_groups g WHERE g.id = ?").bind(l.group_id).first<{ cap: number; n: number }>();
+      need(!g || g.n < g.cap, "Место уже занято — выберите другую группу");
+    }
+    await D.prepare("UPDATE camp_leads SET status = ?, invited_at = CASE WHEN ? = 'invited' THEN ? ELSE invited_at END WHERE id = ?").bind(a.status, a.status, nowIso(), l.id).run();
+  }
+  if (typeof a.note === "string") await D.prepare("UPDATE camp_leads SET note = ? WHERE id = ?").bind(a.note.trim().slice(0, 500), l.id).run();
+  return { ok: true };
 }

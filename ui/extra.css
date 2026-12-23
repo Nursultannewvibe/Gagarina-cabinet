@@ -141,3 +141,6 @@ table.wkme td{vertical-align:top;padding:4px}.wkb{display:flex;flex-direction:co
 .tabs.subtabs{margin-top:-6px;background:transparent}
 .tabs.subtabs button{font-size:14px;padding:8px 14px;min-height:40px;background:#fff;border:1px solid #DDD9CF}
 .tabs.subtabs button.on{background:#1F2421;color:#fff;border-color:#1F2421}
+
+/* ===== Зимний интенсив ===== */
+.campgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:start}

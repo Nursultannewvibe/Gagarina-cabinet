@@ -562,10 +562,10 @@ function adminView() {
   const k = el('div',{class:'grid g4'});
   [['Учеников', St.length, `${groups().length} групп`], [`Заполнено · ${m ? MON(m).toLowerCase() : ''}`, St.length && m ? Math.round(fillN/(St.length*6)*100) + '%' : '—', `${fillN} из ${St.length*6} оценок`], ['Родители в системе', (S.parents||[]).length, `заходили: ${(S.parents||[]).filter(p=>p.last_login).length} · детей без родителя: ${noParent.length}`], ['Комментарии за месяц', S.comments.filter(c => c.date >= mStart).length, `без комментария: ${St.filter(s => !S.comments.some(c => c.student_id === s.id && c.date >= mStart)).length} детей`], ['В зоне риска', risk.length, 'упали на 100+ или ниже 600']].forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
   const tabs = el('div',{class:'tabs'});
-  const T = [['today','📒 Журнал', !DEMO && (can('lessons_write') || can('reports_view'))],['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['sched','🗓 Расписание', true],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
+  const T = [['today','📒 Журнал', !DEMO && (can('lessons_write') || can('reports_view'))],['camp','❄️ Интенсив', !DEMO && !!S.camp],['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['sched','🗓 Расписание', true],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
   if (!T.some(x => x[0] === aState.tab)) aState.tab = T[0][0];
   // 13 вкладок → 6 разделов; внутри раздела — подвкладки (старые названия, чтобы обучение и ссылки работали)
-  const AG = [['📒 Журнал',['today']],['🧑‍🎓 Ученики',['cards','students','parents']],['📝 Тесты',['control','work']],['📊 Аналитика',['topics','risk','churn']],['🗓 Расписание',['sched']],['⚙️ Управление',['staff','roles','settings']]]
+  const AG = [['📒 Журнал',['today']],['❄️ Интенсив',['camp']],['🧑‍🎓 Ученики',['cards','students','parents']],['📝 Тесты',['control','work']],['📊 Аналитика',['topics','risk','churn']],['🗓 Расписание',['sched']],['⚙️ Управление',['staff','roles','settings']]]
     .map(([l, ks]) => [l, ks.filter(k => T.some(x => x[0] === k))]).filter(g => g[1].length);
   const go = kk => { if (kk === 'cards') cState.view = 'list'; aState.tab = kk; render(); };
   const curG = AG.find(g => g[1].includes(aState.tab)) || AG[0];
@@ -574,7 +574,7 @@ function adminView() {
   aState.last = { ...(aState.last || {}), [curG[0]]: aState.tab };
   if (can('reports_view') && (curG[0] === '📊 Аналитика' || DEMO)) w.append(k);
   if (curG[1].length > 1) { const sub = el('div',{class:'tabs subtabs'}); curG[1].forEach(kk => sub.append(el('button',{class: aState.tab === kk ? 'on' : '', onclick: () => go(kk)}, T.find(x => x[0] === kk)[1]))); w.append(sub); }
-  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab, roles: rolesTab, cards: studentCards, churn: churnTab, sched: scheduleTab, today: todayTab}[aState.tab]();
+  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab, roles: rolesTab, cards: studentCards, churn: churnTab, sched: scheduleTab, today: todayTab, camp: campTab}[aState.tab]();
   w.append(V); return w;
 }
 function riskList() {
@@ -2234,5 +2234,96 @@ function teacherAddPanel(sl, date) {
   box.append(list); return box;
 }
 
+
+// ================= ЗИМНИЙ ИНТЕНСИВ: заявки с лендинга, группы, WhatsApp =================
+let cmp = { view: 'list', q: '', g: '', st: '', add: null, edit: null };
+const CAMP_ST = { new: ['Новая','p-warn'], invited: ['Приглашён','p-g'], joined: ['В WhatsApp-группе','p-ok'], declined: ['Отказ','p-bad'] };
+const campLangN = l => l === 'kz' ? 'Қазақша' : l === 'ru' ? 'Русский' : '—';
+const campWhen = iso => { const d = new Date(Date.parse(iso) + 5 * 3600e3).toISOString(); return `${d.slice(8,10)}.${d.slice(5,7)} ${d.slice(11,16)}`; };
+const campIn = g => S.camp.leads.filter(l => l.group_id === g.id && l.status !== 'declined');
+const campG = id => S.camp.groups.find(g => g.id === id);
+async function campSet(id, patch, msg) { const r = await api('camp_lead_save', { id, ...patch }); if (r) await reload(msg); else render(); }
+function campText(l, g) {
+  return `Сәлеметсіз бе! ${l.name} Zerdeli қысқы математика интенсивіне жазылды ✅\n📍 Гагарин көшесі, 93\n📅 28, 29, 30 желтоқсан және 4–8 қаңтар${g.time ? `\n⏰ ${g.time}` : ''}\nТоптың чаты: ${g.wa}\nСілтемені басып, чатқа қосылыңыз. Келе алмасаңыз, жазып жіберіңіз: орынды басқа балаға береміз.\n\n` +
+    `Здравствуйте! ${l.name}: запись на зимний интенсив по математике в Zerdeli ✅\n📍 ул. Гагарина, 93\n📅 28, 29, 30 декабря и 4–8 января${g.time ? `\n⏰ ${g.time}` : ''}\nЧат группы: ${g.wa}\nНажмите на ссылку и вступите в чат. Если не сможете прийти, напишите нам: отдадим место другому ребёнку.`;
+}
+function campInvite(l) {
+  const g = campG(l.group_id); if (!g) return toast('Сначала выберите группу');
+  if (!g.wa) { cmp.view = 'groups'; cmp.edit = g.id; render(); return toast('Вставьте ссылку на WhatsApp-группу'); }
+  const o = el('div',{class:'ov'}); const close = () => o.remove();
+  o.append(el('div',{class:'card', style:'max-width:480px;width:100%;max-height:90vh;overflow:auto'}, el('h3',null, `Приглашение: ${l.name}`), el('p',{class:'small', style:'white-space:pre-wrap;background:#F6F6F2;border-radius:10px;padding:10px'}, campText(l, g)),
+    el('div',{class:'hdr'}, el('button',{class:'btn sec', onclick: close}, 'Закрыть'), el('a',{class:'btn', style:'margin-left:auto', target:'_blank', rel:'noopener', href:`https://wa.me/7${normPh(l.phone)}?text=${encodeURIComponent(campText(l, g))}`, onclick: () => { close(); if (l.status !== 'joined') campSet(l.id, { status: 'invited' }); }}, '📲 Открыть WhatsApp'))));
+  o.addEventListener('click', e => { if (e.target === o) close(); }); document.body.append(o);
+}
+function campFile(name, type, text) { const a = el('a',{href: URL.createObjectURL(new Blob([text], { type })), download: name}); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+function campCsv(ls) {
+  const q = v => { let x = String(v ?? ''); if (/^[=+\-@]/.test(x) && !/^\+7[\d ]+$/.test(x)) x = "'" + x; return '"' + x.replace(/"/g, '""') + '"'; };
+  campFile('intensiv.csv', 'text/csv;charset=utf-8', '\uFEFF' + [['Заявка','Ребёнок','Телефон','Класс','Язык','Группа','Статус','Заметка'], ...ls.map(l => [campWhen(l.created), l.name, l.phone, l.grade, campLangN(l.lang), (campG(l.group_id) || {}).name || '', CAMP_ST[l.status][0], l.note])].map(r => r.map(q).join(';')).join('\r\n'));
+}
+function campVcf(g) { const e = x => String(x).replace(/([\\,;])/g, '\\$1').replace(/\n/g, ' ');
+  campFile(`intensiv-${g.grade}-${g.lang}.vcf`, 'text/vcard;charset=utf-8', campIn(g).filter(l => normPh(l.phone).length === 10).map(l => `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Интенсив ${g.grade} ${g.lang.toUpperCase()} ${e(l.name)}\r\nN:${e(l.name)};Интенсив ${g.grade} ${g.lang.toUpperCase()};;;\r\nTEL;TYPE=CELL:+7${normPh(l.phone)}\r\nEND:VCARD`).join('\r\n')); }
+function campTab() {
+  const W = el('div'), L = S.camp.leads, act = L.filter(l => l.status !== 'declined');
+  const k = el('div',{class:'grid g4'});
+  [['Записались', act.length, `отказались: ${L.length - act.length}`], ['Без группы', act.filter(l => !l.group_id).length, 'нужно распределить'], ['В WhatsApp-группе', L.filter(l => l.status === 'joined').length, `ещё не приглашены: ${L.filter(l => l.status === 'new').length}`]]
+    .forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
+  W.append(k);
+  const sub = el('div',{class:'tabs subtabs'}); [['list','📋 Кто записался'],['groups','👥 Группы и WhatsApp']].forEach(([v,t]) => sub.append(el('button',{class: cmp.view === v ? 'on' : '', onclick: () => { cmp.view = v; render(); }}, t)));
+  W.append(sub, cmp.view === 'list' ? campList() : campGroups()); return W;
+}
+function campList() {
+  const c = el('div',{class:'card'}), body = el('div');
+  const vis = () => S.camp.leads.filter(l => (!cmp.q || normQ(l.name + ' ' + l.phone + ' ' + normPh(l.phone)).includes(normQ(cmp.q))) && (!cmp.g || (cmp.g === '0' ? !l.group_id : l.group_id === +cmp.g)) && (!cmp.st || l.status === cmp.st));
+  const opt = (v, t, cur) => el('option',{value: v, selected: String(v) === String(cur ?? '') ? '' : null}, t);
+  const draw = () => {
+    const ls = vis(); body.replaceChildren(); if (!ls.length) { body.append(el('p',{class:'muted'}, S.camp.leads.length ? 'Никого не нашли. Измените фильтр.' : 'Заявок пока нет. Они появятся здесь сами, как только родитель заполнит форму на сайте.')); return; }
+    const t = el('table'); t.append(el('tr',null, ...['Ребёнок','Телефон','Класс','Группа','Статус',''].map(x => el('th',null,x))));
+    ls.forEach(l => {
+      const gs = el('select',{class:'in', 'aria-label':'Группа', style: l.group_id ? '' : 'border-color:var(--warn)'}, opt('', '— выбрать —', l.group_id), ...[...S.camp.groups].sort((a, b) => (b.grade === l.grade && b.lang === l.lang) - (a.grade === l.grade && a.lang === l.lang)).map(g => { const n = campIn(g).length; const o = opt(g.id, `${g.name}${g.time ? ' · ' + g.time : ''} (${n}/${g.cap})`, l.group_id); if (n >= g.cap && g.id !== l.group_id) o.disabled = true; return o; }));
+      gs.addEventListener('change', () => campSet(l.id, { group_id: gs.value || null }, 'Группа сохранена'));
+      const ss = el('select',{class:'in', 'aria-label':'Статус'}, ...Object.entries(CAMP_ST).map(([v,[n]]) => opt(v, n, l.status))); ss.addEventListener('change', () => campSet(l.id, { status: ss.value }, 'Статус сохранён'));
+      t.append(el('tr',null, el('td',null, el('b',null,l.name), el('div',{class:'small muted'}, campWhen(l.created) + (l.src === 'admin' ? ' · добавлен вручную' : '')), l.note ? el('div',{class:'small'}, '📝 ' + l.note) : null),
+        el('td',{style:'white-space:nowrap'}, el('a',{href:'tel:+7' + normPh(l.phone)}, l.phone)), el('td',{style:'white-space:nowrap'}, `${l.grade || '—'} · ${campLangN(l.lang)}`), el('td',null,gs), el('td',null,ss),
+        el('td',{style:'white-space:nowrap'}, l.status !== 'declined' ? el('button',{class:'btn sm', onclick: () => campInvite(l)}, l.invited_at ? '📲 Ещё раз' : '📲 Пригласить') : null, ' ', el('button',{class:'btn sec sm', title:'Заметка', onclick: () => { const n = prompt('Заметка: ' + l.name, l.note); if (n !== null) campSet(l.id, { note: n }, 'Заметка сохранена'); }}, '📝'), ' ',
+          el('button',{class:'btn sec sm', title:'Удалить заявку', onclick: async () => { if (confirm(`Удалить заявку «${l.name}» совсем? Если родитель отказался, лучше поставить статус «Отказ».`) && await api('camp_lead_del', { id: l.id })) await reload('Заявка удалена'); }}, '×'))));
+    });
+    body.append(el('div',{class:'tw'}, t));
+  };
+  const q = inp({type:'search', placeholder:'Имя или телефон', value: cmp.q, style:'flex:1;min-width:170px;margin:0'}); q.addEventListener('input', () => { cmp.q = q.value; draw(); });
+  const fg = el('select',{class:'in','aria-label':'Фильтр по группе'}, opt('', 'Все группы', cmp.g), opt('0', 'Без группы', cmp.g), ...S.camp.groups.map(g => opt(g.id, g.name, cmp.g))); fg.addEventListener('change', () => { cmp.g = fg.value; draw(); });
+  const fs = el('select',{class:'in','aria-label':'Фильтр по статусу'}, opt('', 'Любой статус', cmp.st), ...Object.entries(CAMP_ST).map(([v,[n]]) => opt(v, n, cmp.st))); fs.addEventListener('change', () => { cmp.st = fs.value; draw(); });
+  c.append(el('div',{class:'hdr', style:'margin-bottom:10px'}, q, fg, fs, el('button',{class:'btn sec', onclick: load}, '↻ Обновить'), el('button',{class:'btn sec', onclick: () => campCsv(vis())}, '⬇ Excel'), el('button',{class:'btn', onclick: () => { cmp.add = cmp.add ? null : { name:'', phone:'', grade:'', lang:'' }; render(); }}, '＋ Добавить')));
+  if (cmp.add) { const A = cmp.add, f = (key, x) => { x.addEventListener('input', () => A[key] = x.value); return x; };
+    c.append(el('div',{class:'pbox hdr'}, f('name', inp({type:'text', placeholder:'Имя ребёнка', value:A.name, style:'flex:1;min-width:170px;margin:0'})), f('phone', inp({type:'tel', placeholder:'+7 7__ ___ __ __', value:A.phone, style:'width:180px;margin:0'})),
+      f('grade', el('select',{class:'in','aria-label':'Класс'}, opt('', 'Класс', A.grade), ...[2,3,4,5].map(n => opt(n, n + ' класс', A.grade)))), f('lang', el('select',{class:'in','aria-label':'Язык'}, opt('', 'Язык', A.lang), opt('kz','Қазақша',A.lang), opt('ru','Русский',A.lang))),
+      el('button',{class:'btn', onclick: async () => { if (await api('camp_lead_save', A)) { cmp.add = null; await reload('Добавлен в список'); } }}, 'Сохранить'))); }
+  draw(); c.append(body); return c;
+}
+function campGroups() {
+  const W = el('div');
+  W.append(el('div',{class:'card'}, el('div',{class:'hdr'}, el('div',{style:'flex:1;min-width:240px'}, el('b',null,'Как собрать WhatsApp-группу'), el('div',{class:'small muted'},'1. Создайте группу в WhatsApp → «Пригласить по ссылке» → скопируйте ссылку и вставьте сюда. 2. Нажимайте «Пригласить по очереди»: родителю откроется готовое сообщение. Или скачайте контакты в телефон и добавьте родителей в группу сами.')),
+    el('button',{class:'btn sec', onclick: () => { cmp.edit = 'new'; render(); }}, '＋ Группа'))));
+  if (cmp.edit === 'new') W.append(campGroupForm({ name:'', grade:2, lang:'kz', time:'', teacher:'', cap:15, wa:'' }));
+  const gr = el('div',{class:'campgrid'});
+  S.camp.groups.forEach(g => {
+    if (cmp.edit === g.id) { gr.append(campGroupForm(g)); return; }
+    const ks = campIn(g), wait = ks.filter(l => l.status === 'new');
+    gr.append(el('div',{class:'card', style:'margin:0'}, el('div',{class:'hdr'}, el('h3',{style:'margin:0'}, g.name), el('span',{class:'pill ' + (ks.length >= g.cap ? 'p-bad' : 'p-g'), style:'margin-left:auto'}, `${ks.length} из ${g.cap}`)),
+      el('div',{class:'small', style:'margin:6px 0'}, g.time ? '⏰ ' + g.time : el('span',{class:'muted'},'⏰ время не указано'), g.teacher ? ' · 👩‍🏫 ' + g.teacher : ''),
+      ks.length ? el('div',{class:'small'}, ...ks.map((l, i) => el('div',null, `${i + 1}. ${l.name} `, el('span',{class:'pill ' + CAMP_ST[l.status][1]}, CAMP_ST[l.status][0])))) : el('div',{class:'small muted'},'Пока никого'),
+      el('div',{class:'hdr', style:'margin-top:10px;gap:6px'}, el('button',{class:'btn sec sm', onclick: () => { cmp.edit = g.id; render(); }}, g.wa ? '✏️ Время, места, ссылка' : '✏️ Время и ссылка WhatsApp'),
+        g.wa ? el('a',{class:'btn sec sm', href:g.wa, target:'_blank', rel:'noopener'}, '💬 Открыть группу') : null, wait.length ? el('button',{class:'btn sm', onclick: () => campInvite(wait[0])}, `📲 Пригласить по очереди (${wait.length})`) : null,
+        ks.length ? el('button',{class:'btn sec sm', onclick: () => campVcf(g)}, '⬇ Контакты в телефон') : null)));
+  });
+  W.append(gr); return W;
+}
+function campGroupForm(g) {
+  const v = { ...g }, f = (l, key, x) => { x.addEventListener('input', () => v[key] = x.value); return el('label',{class:'small', style:'display:block'}, l, x); };
+  const sel = (key, os) => el('select',{class:'in', style:'display:block;margin:0 0 8px;width:100%'}, ...os.map(([o,t]) => el('option',{value:o, selected: String(o) === String(v[key]) ? '' : null}, t)));
+  return el('div',{class:'card', style:'margin:0 0 12px;border-color:var(--lime)'}, f('Название','name',inp({type:'text',value:v.name,placeholder:'3 класс · русская, 2 смена'})), g.id ? null : f('Класс','grade',sel('grade',[2,3,4,5].map(n => [n, n + ' класс']))), g.id ? null : f('Язык','lang',sel('lang',[['kz','Қазақша'],['ru','Русский']])),
+    f('Время занятий','time',inp({type:'text',value:v.time,placeholder:'10:00–11:00'})), f('Учитель','teacher',inp({type:'text',value:v.teacher})), f('Мест в группе','cap',inp({type:'number',min:1,max:100,value:v.cap})), f('Ссылка на WhatsApp-группу','wa',inp({type:'url',value:v.wa,placeholder:'https://chat.whatsapp.com/…'})),
+    el('div',{class:'hdr'}, el('button',{class:'btn sec', onclick: () => { cmp.edit = null; render(); }}, 'Отмена'), g.id && !S.camp.leads.some(l => l.group_id === g.id) ? el('button',{class:'btn sec', onclick: async () => { if (confirm(`Удалить группу «${g.name}»?`) && await api('camp_group_del', { id: g.id })) { cmp.edit = null; await reload('Группа удалена'); } }}, 'Удалить') : null,
+      el('button',{class:'btn', style:'margin-left:auto', onclick: async () => { if (await api('camp_group_save', v)) { cmp.edit = null; await reload('Группа сохранена'); } }}, 'Сохранить')));
+}
 load();
 })();
