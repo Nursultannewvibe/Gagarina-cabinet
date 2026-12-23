@@ -2166,6 +2166,16 @@ function journalTab() {
   const hw = el('input',{class:'in', value: l ? l.hw || '' : '', placeholder:'Мысалы: 45-бет, 3–7 есептер / Например: стр. 45, №3–7', disabled: ok ? null : ''});
   hw.addEventListener('change', async () => { const L = await jLesson(sl, date); if (!L) return; if (await api('lesson_upd', { id: L.id, topic: L.topic || '', hw: hw.value, vis: true })) { L.hw = hw.value; jSaved('✓ Үй тапсырмасы сақталды / Домашка сохранена'); } });
   c.append(el('label',{class:'jfl', style:'margin-top:14px'}, el('span',null, 'Берілетін үй тапсырмасы — келесі сабақта шығады / Домашка — появится на следующем уроке'), hw));
+  // файлы к домашке: фото страницы, PDF, Word — родитель скачает у себя в кабинете
+  { const fs = l ? (S.files || []).filter(f => f.lesson_id === l.id && f.kind === 'lesson') : [];
+    const fi = el('input',{type:'file', multiple:'', accept:'image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt', style:'display:none'});
+    fi.addEventListener('change', async () => { if (!fi.files.length) return; const L = await jLesson(sl, date); if (!L) return; let n = 0; toast('Жүктелуде… / Загружаем…');
+      for (const f of [...fi.files].slice(0, 10)) { try { const d = await fileData(f); if (await api('file_upload', { kind:'lesson', lesson_id: L.id, ...d })) n++; } catch (e) { toast(String(e.message || e)); } }
+      await load(); render(); if (n) toast(`📎 ${n} файл тіркелді / прикреплено`); });
+    const del = f => el('button',{class:'x', title:'Өшіру / Удалить', onclick: async (e) => { const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'өшіру? / удалить?'; return; } if (await api('file_del', { id: f.id })) { await load(); render(); } }}, '×');
+    c.append(el('div',{class:'hdr jfiles', style:'margin-top:8px'}, ...fs.map(f => el('span',{class:'chip'}, fileLink(f), ok ? del(f) : null)),
+      ok ? el('button',{class:'btn sec sm', onclick: () => fi.click()}, '📎 Файл тіркеу / Прикрепить файл') : null, fi),
+      ok ? el('p',{class:'muted small', style:'margin:4px 0 0'}, 'Фото, PDF, Word, Excel — 5 МБ-қа дейін. Ата-ана өз кабинетінен жүктеп алады / До 5 МБ. Родитель скачает в своём кабинете.') : null); }
   const present = l ? kids.filter(s => attOf(l, s.id) !== 'a').length : kids.length;
   c.append(el('div',{class:'hdr jfoot'},
     el('span',{class:'jsaved small', style:'color:#3E7B2C'}, jState.saved || '✓ Өзі сақталады / Сохраняется само'),
