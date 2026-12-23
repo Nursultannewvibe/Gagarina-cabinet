@@ -144,3 +144,7 @@ table.wkme td{vertical-align:top;padding:4px}.wkb{display:flex;flex-direction:co
 
 /* ===== Зимний интенсив ===== */
 .campgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:start}
+/* ===== Приход учителей ===== */
+.stgrid{display:grid;gap:8px}.strow{display:grid;grid-template-columns:minmax(170px,1fr) 215px 215px 90px auto;gap:12px;align-items:center;border:1px solid var(--line);border-left:5px solid var(--line);border-radius:12px;padding:10px 12px}
+.strow.st-in{border-left-color:var(--ok);background:#F6FBEF}.strow.st-out{border-left-color:var(--g2)}.strow.st-no{border-left-color:var(--bad);background:#FFF7F6}.stt{font-weight:700;font-size:14px}.strow input:disabled{opacity:.45}
+@media(max-width:900px){.strow{grid-template-columns:1fr 1fr}.stn{grid-column:1/-1}.stc .hdr{flex-wrap:wrap!important}.stt{align-self:center}}

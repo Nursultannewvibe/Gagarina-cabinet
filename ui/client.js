@@ -562,10 +562,10 @@ function adminView() {
   const k = el('div',{class:'grid g4'});
   [['Учеников', St.length, `${groups().length} групп`], [`Заполнено · ${m ? MON(m).toLowerCase() : ''}`, St.length && m ? Math.round(fillN/(St.length*6)*100) + '%' : '—', `${fillN} из ${St.length*6} оценок`], ['Родители в системе', (S.parents||[]).length, `заходили: ${(S.parents||[]).filter(p=>p.last_login).length} · детей без родителя: ${noParent.length}`], ['Комментарии за месяц', S.comments.filter(c => c.date >= mStart).length, `без комментария: ${St.filter(s => !S.comments.some(c => c.student_id === s.id && c.date >= mStart)).length} детей`], ['В зоне риска', risk.length, 'упали на 100+ или ниже 600']].forEach(([l,v,s]) => k.append(el('div',{class:'card kpi'}, el('div',{class:'l'},l), el('div',{class:'v'},v), el('div',{class:'s'},s))));
   const tabs = el('div',{class:'tabs'});
-  const T = [['today','📒 Журнал', !DEMO && (can('lessons_write') || can('reports_view'))],['camp','❄️ Интенсив', !DEMO && !!S.camp],['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['sched','🗓 Расписание', true],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
+  const T = [['today','📒 Журнал', !DEMO && (can('lessons_write') || can('reports_view'))],['camp','❄️ Интенсив', !DEMO && !!S.camp],['stime','⏱ Приход учителей', !DEMO && !!S.stime],['cards','🧑‍🎓 Карточки учеников', can('students_view')],['control','✅ Контроль тестов', can('reports_view') || can('month_publish')],['work','📝 Журнал и тесты', ['scores_edit','qtests_write','lessons_write','comments_write'].some(can)],['topics','📉 Где отстаём', can('reports_view')],['risk','🚨 Зона риска', can('reports_view')],['churn','📤 Отток', can('reports_view')],['sched','🗓 Расписание', true],['parents','👨‍👩‍👧 Родители', can('parents_manage')],['staff','👩‍🏫 Сотрудники', can('staff_manage')],['roles','🔐 Роли и права', !!S.me.owner],['students','🗂 Ученики и группы', can('students_manage')],['settings','⚙️ Настройки', can('settings_manage')]].filter(x => x[2]);
   if (!T.some(x => x[0] === aState.tab)) aState.tab = T[0][0];
   // 13 вкладок → 6 разделов; внутри раздела — подвкладки (старые названия, чтобы обучение и ссылки работали)
-  const AG = [['📒 Журнал',['today']],['❄️ Интенсив',['camp']],['🧑‍🎓 Ученики',['cards','students','parents']],['📝 Тесты',['control','work']],['📊 Аналитика',['topics','risk','churn']],['🗓 Расписание',['sched']],['⚙️ Управление',['staff','roles','settings']]]
+  const AG = [['📒 Журнал',['today']],['⏱ Приход учителей',['stime']],['❄️ Интенсив',['camp']],['🧑‍🎓 Ученики',['cards','students','parents']],['📝 Тесты',['control','work']],['📊 Аналитика',['topics','risk','churn']],['🗓 Расписание',['sched']],['⚙️ Управление',['staff','roles','settings']]]
     .map(([l, ks]) => [l, ks.filter(k => T.some(x => x[0] === k))]).filter(g => g[1].length);
   const go = kk => { if (kk === 'cards') cState.view = 'list'; aState.tab = kk; render(); };
   const curG = AG.find(g => g[1].includes(aState.tab)) || AG[0];
@@ -574,7 +574,7 @@ function adminView() {
   aState.last = { ...(aState.last || {}), [curG[0]]: aState.tab };
   if (can('reports_view') && (curG[0] === '📊 Аналитика' || DEMO)) w.append(k);
   if (curG[1].length > 1) { const sub = el('div',{class:'tabs subtabs'}); curG[1].forEach(kk => sub.append(el('button',{class: aState.tab === kk ? 'on' : '', onclick: () => go(kk)}, T.find(x => x[0] === kk)[1]))); w.append(sub); }
-  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab, roles: rolesTab, cards: studentCards, churn: churnTab, sched: scheduleTab, today: todayTab, camp: campTab}[aState.tab]();
+  const V = {control: controlTab, work: () => teacherView(true), topics: adminTopics, risk: () => riskTab(risk), parents: parentsTab, staff: staffTab, students: studentsTab, settings: settingsTab, roles: rolesTab, cards: studentCards, churn: churnTab, sched: scheduleTab, today: todayTab, camp: campTab, stime: stimeTab}[aState.tab]();
   w.append(V); return w;
 }
 function riskList() {
@@ -2325,5 +2325,45 @@ function campGroupForm(g) {
     el('div',{class:'hdr'}, el('button',{class:'btn sec', onclick: () => { cmp.edit = null; render(); }}, 'Отмена'), g.id && !S.camp.leads.some(l => l.group_id === g.id) ? el('button',{class:'btn sec', onclick: async () => { if (confirm(`Удалить группу «${g.name}»?`) && await api('camp_group_del', { id: g.id })) { cmp.edit = null; await reload('Группа удалена'); } }}, 'Удалить') : null,
       el('button',{class:'btn', style:'margin-left:auto', onclick: async () => { if (await api('camp_group_save', v)) { cmp.edit = null; await reload('Группа сохранена'); } }}, 'Сохранить')));
 }
+// ================= ПРИХОД И УХОД УЧИТЕЛЕЙ =================
+let stm = { date: null, month: null };
+const almNow = () => new Date(Date.now() + 5 * 3600e3).toISOString(); // Алматы
+const hm = t => t ? +t.slice(0, 2) * 60 + +t.slice(3, 5) : null;
+const durT = m => `${Math.floor(m / 60)} ч${m % 60 ? ' ' + (m % 60) + ' мин' : ''}`;
+const stPeople = () => (S.staff || []).filter(p => !p.owner && !(((S.roles || []).find(r => r.id === p.role_id) || {}).perms || []).includes('staff_manage')).sort((a, b) => a.name.localeCompare(b.name));
+const stRec = (id, d) => S.stime.find(x => x.staff_id === id && x.date === d) || {};
+function stPlan(id, date) { const ts = slotsOn(date).filter(x => x.acc && x.acc.id === id).map(x => x.t); if (!ts.length) return null; const e = String(ts[ts.length - 1]).match(/\d{1,2}[:.]\d{2}/g) || []; return { from: tStart(ts[0]), txt: `${String(Math.floor(tStart(ts[0]) / 60)).padStart(2, '0')}:${String(tStart(ts[0]) % 60).padStart(2, '0')}${e[1] ? '–' + e[1].replace('.', ':') : ''}` }; }
+async function stSet(id, date, patch, msg) { const r = await api('staff_time_set', { id, date, ...patch }); if (r) await reload(msg); else render(); }
+function stimeTab() {
+  const W = el('div'), now = almNow(), td = now.slice(0, 10), d = stm.date || td, isT = d === td, P = stPeople();
+  const go = x => { stm.date = x >= td ? null : x; render(); };
+  const dp = inp({type:'date', value:d, max:td, 'aria-label':'Дата', style:'width:auto;margin:0'}); dp.addEventListener('change', () => { if (dp.value) go(dp.value); });
+  const recs = P.map(p => stRec(p.id, d)), inC = recs.filter(r => r.came && !r.gone).length;
+  const c = el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'}, `${DAYL[dowOf(d)]}, ${fmtD(d)}`), el('div',{class:'hdr', style:'margin-left:auto;gap:6px'}, el('button',{class:'btn sec sm','aria-label':'Предыдущий день', onclick: () => go(addDays(d, -1))}, '◀'), dp, el('button',{class:'btn sec sm','aria-label':'Следующий день', disabled: isT ? '' : null, onclick: () => go(addDays(d, 1))}, '▶'), isT ? null : el('button',{class:'btn sec sm', onclick: () => go(td)}, 'Сегодня'))),
+    el('div',{class:'small muted', style:'margin:6px 0 10px'}, `Пришли: ${recs.filter(r => r.came).length} из ${P.length}${isT ? ` · сейчас в центре: ${inC}` : ''} · не пришли: ${recs.filter(r => r.absent).length}`));
+  if (!P.length) c.append(el('p',{class:'muted'},'Учителей пока нет. Добавьте их в «Управление» → «Сотрудники».'));
+  const g = el('div',{class:'stgrid'});
+  P.forEach(p => {
+    const r = stRec(p.id, d), pl = stPlan(p.id, d), late = r.came && pl ? hm(r.came) - pl.from : 0;
+    const time = (key, label, dis) => { const i = inp({type:'time', value: r[key] || '', 'aria-label': `${label}: ${p.name}`, disabled: dis ? '' : null, style:'width:auto;margin:0'}); i.addEventListener('change', () => { if ((r[key] || '') !== i.value) stSet(p.id, d, { [key]: i.value }, 'Сохранено'); }); return i; };
+    const cell = (key, label, btn, dis) => el('div',{class:'stc'}, el('div',{class:'small muted'}, label), el('div',{class:'hdr', style:'gap:6px;flex-wrap:nowrap'}, time(key, label, dis), isT && !r[key] && !dis ? el('button',{class:'btn sm', onclick: () => stSet(p.id, d, { [key]: almNow().slice(11, 16) }, `${p.name}: ${btn.toLowerCase()}`)}, btn) : null));
+    g.append(el('div',{class:'strow' + (r.absent ? ' st-no' : r.gone ? ' st-out' : r.came ? ' st-in' : '')},
+      el('div',{class:'stn'}, el('b',null,p.name), el('div',{class:'small muted'}, pl ? `уроки ${pl.txt}` : 'уроков в расписании нет'), late > 0 ? el('span',{class:'pill p-warn'}, `позже урока на ${late < 60 ? late + ' мин' : durT(late)}`) : null, r.absent ? el('span',{class:'pill p-bad'}, 'не пришёл') : null, r.note ? el('div',{class:'small'}, '📝 ' + r.note) : null),
+      cell('came', 'Пришёл', 'Пришёл', false), cell('gone', 'Ушёл', 'Ушёл', !r.came),
+      el('div',{class:'stt'}, r.came && r.gone ? durT(hm(r.gone) - hm(r.came)) : ''),
+      el('div',{class:'hdr', style:'gap:6px;flex-wrap:nowrap'}, el('button',{class:'btn sec sm', onclick: () => { if (!r.absent && r.came && !confirm(`Убрать время и отметить, что ${p.name} не пришёл?`)) return; stSet(p.id, d, { absent: !r.absent }, 'Сохранено'); }}, r.absent ? 'Отменить' : 'Не пришёл'), el('button',{class:'btn sec sm', title:'Заметка', 'aria-label':'Заметка', onclick: () => { const n = prompt('Заметка: ' + p.name, r.note || ''); if (n !== null) stSet(p.id, d, { note: n }, 'Заметка сохранена'); }}, '📝'))));
+  });
+  c.append(g); W.append(c, stMonth(td)); return W;
+}
+function stMonth(td) {
+  const ms = [...new Set([td.slice(0, 7), ...S.stime.map(x => x.date.slice(0, 7))])].sort().reverse(); if (!ms.includes(stm.month)) stm.month = ms[0];
+  const R = S.stime.filter(x => x.date.startsWith(stm.month)), by = {}; stPeople().forEach(p => by[p.id] = { name: p.name, xs: [] }); R.forEach(x => (by[x.staff_id] = by[x.staff_id] || { name: x.name, xs: [] }).xs.push(x));
+  const sel = el('select',{class:'in','aria-label':'Месяц'}, ...ms.map(m => el('option',{value:m, selected: m === stm.month ? '' : null}, MON(m)))); sel.addEventListener('change', () => { stm.month = sel.value; render(); });
+  const t = el('table'); t.append(el('tr',null, ...['Учитель','Дней был','Часов','Не пришёл','Без времени ухода'].map(x => el('th',null,x))));
+  Object.values(by).sort((a, b) => a.name.localeCompare(b.name)).forEach(({ name, xs }) => { const f = xs.filter(x => x.came && x.gone), open = xs.filter(x => x.came && !x.gone && x.date < td); t.append(el('tr',null, el('td',null,name), el('td',null, xs.filter(x => x.came).length), el('td',null, durT(f.reduce((a, x) => a + hm(x.gone) - hm(x.came), 0))), el('td',null, xs.filter(x => x.absent).length), el('td',null, open.length ? open.map(x => el('button',{class:'btn sec sm', style:'margin:2px', onclick: () => { stm.date = x.date; render(); scrollTo({top:0}); }}, x.date.slice(8) + '.' + x.date.slice(5, 7))) : '—'))); });
+  const q = v => { let x = String(v ?? ''); if (/^[=+\-@]/.test(x)) x = "'" + x; return '"' + x.replace(/"/g, '""') + '"'; };
+  return el('div',{class:'card'}, el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Итого за месяц'), sel, el('button',{class:'btn sec', style:'margin-left:auto', onclick: () => campFile(`prihod-${stm.month}.csv`, 'text/csv;charset=utf-8', '\uFEFF' + [['Дата','Учитель','Пришёл','Ушёл','Часов','Не пришёл','Заметка'], ...R.map(x => [fmtD(x.date), x.name, x.came, x.gone, x.came && x.gone ? ((hm(x.gone) - hm(x.came)) / 60).toFixed(2).replace('.', ',') : '', x.absent ? 'да' : '', x.note])].map(r => r.map(q).join(';')).join('\r\n'))}, '⬇ Excel')), el('div',{class:'tw', style:'margin-top:8px'}, t));
+}
+
 load();
 })();

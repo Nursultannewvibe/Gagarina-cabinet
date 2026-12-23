@@ -187,6 +187,10 @@ export async function state(D: D1Database, me: Acc | null) {
     const parents = (await D.prepare("SELECT a.id, a.name, a.phone, a.temp, a.disabled, a.last_login, (SELECT json_group_array(student_id) FROM parent_kids WHERE parent_id = a.id) AS sids FROM accounts a WHERE a.role = 'parent' ORDER BY a.name").all()).results as any[];
     out.parents = parents.map(p => ({ ...p, sids: JSON.parse(p.sids || "[]") }));
   }
+  if (can(me, "staff_manage")) {
+    // текущий и два прошлых месяца
+    try { out.stime = (await D.prepare("SELECT * FROM staff_time WHERE date >= date(?, 'start of month', '-2 months') ORDER BY date").bind(today()).all()).results; } catch (e) { console.log("staff_time state failed", String(e)); }
+  }
   if (campCan(me)) {
     try {
       out.camp = { groups: (await D.prepare("SELECT * FROM camp_groups ORDER BY grade, lang, id").all()).results, leads: (await D.prepare("SELECT id, name, phone, grade, lang, group_id, status, note, invited_at, src, created FROM camp_leads ORDER BY created DESC, id DESC").all()).results };
@@ -719,6 +723,21 @@ export async function act(D: D1Database, me: Acc | null, a: any, setCookie: (v: 
       if (typeof a.geminiModel === "string" && /^[a-z0-9.\-]+$/.test(a.geminiModel)) await D.prepare("INSERT INTO settings (key, value) VALUES ('gemini_model', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(a.geminiModel).run();
       return { ok: true };
     }
+    case "staff_time_set": {
+      need(can(M, "staff_manage"), "Нет права отмечать учителей");
+      const date = String(a.date || ""), tm = (v: unknown) => { const x = String(v ?? "").trim(); if (!x) return null; need(/^([01]\d|2[0-3]):[0-5]\d$/.test(x), "Время в формате 09:00"); return x; };
+      need(/^\d{4}-\d{2}-\d{2}$/.test(date) && !isNaN(Date.parse(date)), "Неверная дата"); need(date <= today(), "Нельзя отметить будущий день");
+      const st = await D.prepare("SELECT name FROM accounts WHERE id = ? AND role != 'parent'").bind(a.id).first<{ name: string }>(); need(st, "Сотрудник не найден");
+      const o = (await D.prepare("SELECT came, gone, absent, note FROM staff_time WHERE staff_id = ? AND date = ?").bind(a.id, date).first<{ came: string | null; gone: string | null; absent: number; note: string }>()) || { came: null, gone: null, absent: 0, note: "" };
+      if ("came" in a) { o.came = tm(a.came); if (o.came) o.absent = 0; else o.gone = null; }
+      if ("gone" in a) { o.gone = tm(a.gone); need(!o.gone || o.came, "Сначала отметьте, во сколько пришёл"); }
+      if ("absent" in a) { o.absent = a.absent ? 1 : 0; if (o.absent) { o.came = null; o.gone = null; } }
+      if (typeof a.note === "string") o.note = a.note.trim().slice(0, 300);
+      need(!o.came || !o.gone || o.gone > o.came, "Время ухода должно быть позже прихода");
+      if (!o.came && !o.absent && !o.note) await D.prepare("DELETE FROM staff_time WHERE staff_id = ? AND date = ?").bind(a.id, date).run();
+      else await D.prepare("INSERT INTO staff_time (staff_id, name, date, came, gone, absent, note, by_name, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(staff_id, date) DO UPDATE SET name = excluded.name, came = excluded.came, gone = excluded.gone, absent = excluded.absent, note = excluded.note, by_name = excluded.by_name, at = excluded.at").bind(a.id, st!.name, date, o.came, o.gone, o.absent, o.note, M.name, nowIso()).run();
+      return { ok: true };
+    }
     case "camp_lead_save": case "camp_lead_del": case "camp_group_save": case "camp_group_del": need(campCan(M), "Нет права на раздел «Интенсив»"); return campAct(D, a);
     case "import": need(can(M, "settings_manage"), "Нет права на импорт"); return importData(D, a.data);
   }
@@ -885,7 +904,7 @@ const BACKUP_TABLES: [string, string][] = [
   ["students", "SELECT * FROM students"], ["scores", "SELECT * FROM scores"], ["score_log", "SELECT * FROM score_log"], ["months", "SELECT * FROM months"],
   ["comments", "SELECT * FROM comments"], ["lessons", "SELECT * FROM lessons"], ["lesson_att", "SELECT * FROM lesson_att"],
   ["qtests", "SELECT * FROM qtests"], ["qmarks", "SELECT * FROM qmarks"], ["topic_scores", "SELECT * FROM topic_scores"], ["ai_notes", "SELECT * FROM ai_notes"],
-  ["camp_groups", "SELECT * FROM camp_groups"], ["camp_leads", "SELECT * FROM camp_leads"],
+  ["staff_time", "SELECT * FROM staff_time"], ["camp_groups", "SELECT * FROM camp_groups"], ["camp_leads", "SELECT * FROM camp_leads"],
   ["roles", "SELECT * FROM roles"], ["parent_kids", "SELECT * FROM parent_kids"],
   ["accounts", "SELECT id, role, name, phone, subj, role_id, owner, onboarded, last_login, created FROM accounts"],
 ];
