@@ -65,7 +65,28 @@ export async function sessionAcc(D: D1Database, token: string | undefined): Prom
   if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
   const th = await tokHash(token);
   const r = await D.prepare("SELECT a.*, r.perms AS perms, r.name AS role_name FROM sessions s JOIN accounts a ON a.id = s.account_id LEFT JOIN roles r ON r.id = a.role_id WHERE s.token = ? AND s.expires > ?").bind(th, nowIso()).first<Acc>();
+  if (r && r.role !== "parent") { try { await addScheduleSubj(D, r); } catch (e) { console.log("addScheduleSubj failed", String(e)); } }
   return r ?? null;
+}
+// Учитель может вести в расписании и другой предмет (Ұлжан: русский, но в орыс тобы — қазақ тілі).
+// Право на предмет = предметы из карточки сотрудника + предметы уроков, где в расписании стоит его имя.
+const KZS = (x: string) => String(x || "").toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim().replace(/ә/g, "а").replace(/ғ/g, "г").replace(/қ/g, "к").replace(/ң/g, "н").replace(/ө/g, "о").replace(/[ұү]/g, "у").replace(/һ/g, "х").replace(/і/g, "и");
+const SUBJW_S: [string, string[]][] = [["math", ["матем"]], ["eng", ["агылш", "англ"]], ["kaz", ["казак", "казах"]], ["rus", ["орыс", "рус"]], ["nat", ["жаратылыс", "естеств"]], ["sandyq", ["сандык", "логик"]]];
+const subjOfS = (t: string) => { const n = KZS(t); const f = SUBJW_S.find(([, ps]) => ps.some(p => n.startsWith(p))); return f ? f[0] : null; };
+async function addScheduleSubj(D: D1Database, me: Acc) {
+  const g = await D.prepare("SELECT data FROM schedule WHERE key = 'grid'").first<{ data: string }>(); if (!g) return;
+  const staff = ((await D.prepare("SELECT id, name FROM accounts WHERE role != 'parent'").all()).results as { id: string; name: string }[]).map(x => ({ id: x.id, w: KZS(x.name).split(" ") }));
+  const who = (tok: string) => { const k = KZS(tok).split(" ")[0]; if (!k) return null; return staff.find(x => x.w.some(w => w === k)) || staff.find(x => x.w.some(w => w.length > 3 && (w.startsWith(k) || k.startsWith(w)))) || null; };
+  const mine = new Set<string>(JSON.parse(me.subj || "[]"));
+  for (const b of (JSON.parse(g.data).blocks || [])) for (const v of Object.values(b.cells || {}) as string[]) {
+    const text = String(v || "").trim(); if (!text) continue;
+    const lines = text.split("\n").map(x => x.trim()).filter(Boolean);
+    const par = (text.match(/\(([^)]+)\)/) || [])[1];
+    const sj = subjOfS(lines[0].replace(/\(.*$/, "").trim() || lines[0]);
+    const tch = (par || (lines[1] && !subjOfS(lines[1]) ? lines[1] : "") || "").trim();
+    if (sj && tch && who(tch)?.id === me.id) mine.add(sj);
+  }
+  me.subj = JSON.stringify([...mine]);
 }
 
 // ---------- состояние для клиента (строго по роли)
