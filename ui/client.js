@@ -343,7 +343,14 @@ function testEntry(kids) {
   const m = tState.month, locked = isPub(m) && !can('scores_edit_published');
   c.append(el('div',{class:'hdr'}, el('h2',{style:'margin:0'},'Баллы за месяц'), mseg, isPub(m) ? el('span',{class:'pill p-ok'}, locked ? 'опубликован — изменения через администратора' : 'опубликован') : el('span',{class:'pill p-warn'},'черновик — родители пока не видят')));
   const idx = mySubj().map(k => SUBJ.findIndex(x => x[0] === k));
-  const tb = el('table'); tb.append(el('tr',null, el('th',null,'Ученик'), ...idx.map(i => el('th',{class:'n'}, `${SUBJ[i][1]} (${SUBJ[i][2]})`))));
+  const part = idx.length < SUBJ.length, myMax = idx.reduce((a, i) => a + SUBJ[i][2], 0);
+  const tb = el('table'); tb.append(el('tr',null, el('th',null,'Ученик'), ...idx.map(i => el('th',{class:'n'}, `${SUBJ[i][1]} (${SUBJ[i][2]})`)),
+    part ? el('th',{class:'n'}, `Менің пәндерім / Мои предметы (${myMax})`) : null, el('th',{class:'n'}, 'Жалпы балл / Итого (1500)')));
+  const totCells = {};
+  const paint = sid => { const v = vals[sid], t = totCells[sid]; if (!t) return;
+    const mine = idx.map(i => v[i]).filter(x => x != null), all = v.filter(x => x != null);
+    if (t.my) t.my.textContent = mine.length ? mine.reduce((a, b) => a + b, 0) : '—';
+    t.all.replaceChildren(el('b',null, all.length ? all.reduce((a, b) => a + b, 0) : '—'), all.length && all.length < SUBJ.length ? el('div',{class:'muted small'}, `${all.length}/${SUBJ.length} пән`) : ''); };
   const prog = el('div',{class:'muted', style:'margin:8px 0'});
   const vals = {}; kids.forEach(s => vals[s.id] = [...(s.months[m] || Array(6).fill(null))]);
   const upd = () => { const n = kids.filter(s => idx.every(i => vals[s.id][i] != null)).length; prog.textContent = `Заполнено: ${n} из ${kids.length}. Сохраняется автоматически.`; };
@@ -356,11 +363,13 @@ function testEntry(kids) {
         const val = x.value === '' ? null : +x.value;
         if (val != null && (val < 0 || val > SUBJ[i][2] || !Number.isInteger(val))) { x.classList.add('err'); return toast(`Максимум по предмету — ${SUBJ[i][2]}`); }
         x.classList.remove('err');
-        if (await api('score_set', {sid: s.id, month: m, subj: SUBJ[i][0], val})) { vals[s.id][i] = val; s.months[m] = vals[s.id]; x.classList.toggle('ok', val != null); upd(); if (!MKEYS().includes(m)) S.months.push({month:m, published:0}); }
+        if (await api('score_set', {sid: s.id, month: m, subj: SUBJ[i][0], val})) { vals[s.id][i] = val; s.months[m] = vals[s.id]; x.classList.toggle('ok', val != null); upd(); paint(s.id); if (!MKEYS().includes(m)) S.months.push({month:m, published:0}); }
         else x.classList.add('err');
       });
       row.append(el('td',{class:'n'}, x));
     }
+    const tc = { my: part ? el('td',{class:'n'}) : null, all: el('td',{class:'n', style:'background:#F6FBE6'}) };
+    if (tc.my) row.append(tc.my); row.append(tc.all); totCells[s.id] = tc; paint(s.id);
     tb.append(row);
   }
   upd();
