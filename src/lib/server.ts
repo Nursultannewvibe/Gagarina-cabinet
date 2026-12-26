@@ -71,10 +71,11 @@ export async function sessionAcc(D: D1Database, token: string | undefined): Prom
 // Учитель может вести в расписании и другой предмет (Ұлжан: русский, но в орыс тобы — қазақ тілі).
 // Право на предмет = предметы из карточки сотрудника + предметы уроков, где в расписании стоит его имя.
 const KZS = (x: string) => String(x || "").toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim().replace(/ә/g, "а").replace(/ғ/g, "г").replace(/қ/g, "к").replace(/ң/g, "н").replace(/ө/g, "о").replace(/[ұү]/g, "у").replace(/һ/g, "х").replace(/і/g, "и");
-const SUBJW_S: [string, string[]][] = [["math", ["матем"]], ["eng", ["агылш", "англ"]], ["kaz", ["казак", "казах"]], ["rus", ["орыс", "рус"]], ["nat", ["жаратылыс", "естеств"]], ["sandyq", ["сандык", "логик"]]];
+const SUBJW_S: [string, string[]][] = [["math", ["матем"]], ["eng", ["агылш", "англ"]], ["kaz", ["казак", "казах"]], ["rus", ["орыс", "рус"]], ["nat", ["жаратылыс", "естеств"]], ["sandyq", ["сандык", "логик", "количеств"]]];
 const subjOfS = (t: string) => { const n = KZS(t); const f = SUBJW_S.find(([, ps]) => ps.some(p => n.startsWith(p))); return f ? f[0] : null; };
 async function addScheduleSubj(D: D1Database, me: Acc) {
-  const g = await D.prepare("SELECT data FROM schedule WHERE key = 'grid'").first<{ data: string }>(); if (!g) return;
+  const g = await D.prepare("SELECT data FROM schedule WHERE key = 'grid'").first<{ data: string }>();
+  if (!g) { const m0 = new Set<string>(JSON.parse(me.subj || "[]")); if (m0.has("math")) { m0.add("sandyq"); me.subj = JSON.stringify([...m0]); } return; }
   const staff = ((await D.prepare("SELECT id, name FROM accounts WHERE role != 'parent'").all()).results as { id: string; name: string }[]).map(x => ({ id: x.id, w: KZS(x.name).split(" ") }));
   const who = (tok: string) => { const k = KZS(tok).split(" ")[0]; if (!k) return null; return staff.find(x => x.w.some(w => w === k)) || staff.find(x => x.w.some(w => w.length > 3 && (w.startsWith(k) || k.startsWith(w)))) || null; };
   const mine = new Set<string>(JSON.parse(me.subj || "[]"));
@@ -86,6 +87,8 @@ async function addScheduleSubj(D: D1Database, me: Acc) {
     const tch = (par || (lines[1] && !subjOfS(lines[1]) ? lines[1] : "") || "").trim();
     if (sj && tch && who(tch)?.id === me.id) mine.add(sj);
   }
+  // Сандық сипаттама (количественные характеристики) в месячном тесте проверяют учителя математики
+  if (mine.has("math")) mine.add("sandyq");
   me.subj = JSON.stringify([...mine]);
 }
 

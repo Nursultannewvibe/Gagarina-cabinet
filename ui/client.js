@@ -1479,7 +1479,7 @@ const KZN = s => normQ(s).replace(/ә/g,'а').replace(/ғ/g,'г').replace(/қ/g,
 const DAYW = [[1,['дуйсен','понед']],[2,['сейсен','вторн']],[3,['сарсен','сред']],[4,['бейсен','четв']],[5,['жума','пятн']],[6,['сенби','субб']],[7,['жексен','воскр']]];
 const DAYS2 = {пн:1, вт:2, ср:3, чт:4, пт:5, сб:6, вс:7};
 const dayOf = v => { const n = KZN(v).replace(/[^a-zа-я]/g, ''); if (!n) return 0; if (DAYS2[n]) return DAYS2[n]; const f = DAYW.find(([, ps]) => ps.some(p => n.startsWith(p))); return f ? f[0] : 0; };
-const SUBJW = [['math',['матем']],['eng',['агылш','англ']],['kaz',['казак','казах']],['rus',['орыс','рус']],['nat',['жаратылыс','естеств']],['sandyq',['сандык','логик']]];
+const SUBJW = [['math',['матем']],['eng',['агылш','англ']],['kaz',['казак','казах']],['rus',['орыс','рус']],['nat',['жаратылыс','естеств']],['sandyq',['сандык','логик','количеств']]];
 const subjOf = t => { const n = KZN(t); const f = SUBJW.find(([, ps]) => ps.some(p => n.startsWith(p))); return f ? f[0] : null; };
 const isTime = v => /^\s*\d{1,2}[:.]\d{2}/.test(String(v || ''));
 const tStart = t => { const m = String(t || '').match(/(\d{1,2})[:.](\d{2})/); return m ? (+m[1]) * 60 + (+m[2]) : 9999; };
