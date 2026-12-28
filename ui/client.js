@@ -1096,6 +1096,14 @@ function demoPanel() {
   p.append(head, el('div', { class: 'bar', style: 'margin:6px 0 8px' }, el('i', { style: `width:${Math.round(DEMO.step / (n - 1) * 100)}%;background:var(--lime)` })));
   if (DEMO.min) return p;
   p.append(el('div', { class: 'dp-title' }, st.t), el('div', { class: 'dp-d' }, typeof st.d === 'function' ? st.d() : st.d));
+  // пропустить обучение: двойное нажатие (без confirm — во встроенных браузерах WhatsApp он не работает)
+  const sk = el('button', { class: 'dp-t', style: 'margin-top:8px', onclick: async () => {
+    if (!sk.dataset.sure) { sk.dataset.sure = '1'; sk.textContent = 'Точно пропустить? Нажмите ещё раз / Тағы басыңыз'; setTimeout(() => { if (sk.isConnected) { delete sk.dataset.sure; sk.textContent = 'Пропустить обучение / Оқуды өткізу'; } }, 4000); return; }
+    const r = await realApi('onboard_done', {}); if (!r) return;
+    DEMO = null; aState = { tab: 'today' }; tState.tab = 'today'; cState = { view: 'list', sid: null, subj: null, open: null, q: '', grp: '' }; qState = { id: null, upload: null };
+    toast('Обучение пропущено. Вернуться к нему можно кнопкой 🎓 вверху'); await load(); scrollTo({ top: 0 });
+  } }, 'Пропустить обучение / Оқуды өткізу');
+  if (!st.last) p.append(sk);
   p.append(el('div', { class: 'hdr', style: 'margin-top:10px' },
     DEMO.step > 0 && !st.last ? el('span', { class: 'pill ' + (done ? 'p-ok' : 'p-warn') }, done ? '✓ шаг выполнен' : 'выполните шаг') : null,
     el('button', { class: 'btn', style: 'margin-left:auto', disabled: done ? null : '', onclick: async () => {
