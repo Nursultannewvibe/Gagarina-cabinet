@@ -103,7 +103,8 @@ export async function state(D: D1Database, me: Acc | null) {
   const months = (await D.prepare("SELECT month, published FROM months ORDER BY month").all()).results as { month: string; published: number }[];
   const pub = new Set(months.filter(m => m.published).map(m => m.month));
 
-  if (me.role !== "parent" && !me.owner && !me.onboarded) return { me: { ...meOut, needOnboarding: true } };
+  // обучение обязательно только учителям; администраторы (ученики/родители/сотрудники) сразу видят настоящий кабинет, обучение — по кнопке 🎓
+  if (me.role !== "parent" && !me.owner && !me.onboarded && !(can(me, "students_manage") || can(me, "parents_manage") || can(me, "staff_manage"))) return { me: { ...meOut, needOnboarding: true } };
   const sch = await D.prepare("SELECT name, data, updated FROM schedule WHERE key = 'main'").first<{ name: string; data: string; updated: string }>();
   const schedule = sch ? { name: sch.name, updated: sch.updated, sheets: JSON.parse(sch.data) } : null;
   const gr = await D.prepare("SELECT data, updated FROM schedule WHERE key = 'grid'").first<{ data: string; updated: string }>();
